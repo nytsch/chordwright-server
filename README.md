@@ -227,6 +227,7 @@ DELETE /api/stage/:room/lead                                         → 200 sna
 PUT    /api/stage/:room           ← { state }          → 200 snapshot | 403 not the leader | 409 nobody leads
 POST   /api/stage/:room/here      ← { name?, attached? } → 200 snapshot   (a follower is there)
 DELETE /api/stage/:room/here                                         → 200 snapshot
+POST   /api/stage/:room/nudge     ← { state, name? }    → 200 snapshot | 409   (a co-leader asks the leader; the room carries the latest as `nudge: { id, client, name, state, at }`)
 ```
 
 Every route also exists under `/i/<id>` for a library added with `Hub::add`.
