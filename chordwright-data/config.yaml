@@ -50,6 +50,10 @@ options:
   # ist (z. B. https://songs.example.org). Siehe Dokumentation.
   tunnel: false
   public_url: ""
+  # Push-Mitteilungen an die Handys der Band, Ende-zu-Ende verschlüsselt über
+  # ein Relay ohne Speicher (leer: das von Chordwright). Siehe Dokumentation.
+  push: true
+  push_relay: ""
 schema:
   token: password?
   ssl: bool
@@ -62,3 +66,5 @@ schema:
   backup_keep: int(1,)
   tunnel: bool?
   public_url: str?
+  push: bool?
+  push_relay: str?
