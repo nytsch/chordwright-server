@@ -12,6 +12,11 @@
 //! loses the room after `LEASE_MS`. Taking a room someone still holds needs
 //! `force`. Followers say they are there the same way (`here`), and drop out
 //! after `PRESENCE_MS`. Protocol: docs/GEMEINSAME-BUEHNE.md.
+//!
+//! A co-leader (`nudge`) does not lead: it asks. It sends a state of its own
+//! — where it went, what it played — and the leader takes it over and leads
+//! on from there. The server keeps only the latest nudge per room, numbered,
+//! so the leader can tell a new one from one it already took.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -53,8 +58,18 @@ struct Follower {
     until: i64,
 }
 
+struct Nudge {
+    id: u64,
+    client: String,
+    name: Option<String>,
+    state: Value,
+    at: i64,
+}
+
 struct Room {
     leader: Option<Leader>,
+    nudge: Option<Nudge>,
+    nudges: u64,
     state: Value,
     rev: u64,
     touched: i64,
@@ -102,6 +117,9 @@ fn snapshot(rooms: &BTreeMap<String, Room>, room: &str) -> Value {
             .map(|(client, f)| json!({ "client": client, "name": f.name, "attached": f.attached }))
             .collect::<Vec<_>>(),
         "state": entry.map(|e| e.state.clone()).unwrap_or(Value::Null),
+        "nudge": entry.and_then(|e| e.nudge.as_ref()).map(|n| json!({
+            "id": n.id, "client": n.client, "name": n.name, "state": n.state, "at": n.at,
+        })),
         "rev": entry.map(|e| e.rev).unwrap_or(0),
         "now": now,
     })
@@ -155,6 +173,8 @@ impl Stage {
         let mut rooms = self.rooms();
         let entry = rooms.entry(room.to_string()).or_insert_with(|| Room {
             leader: None,
+            nudge: None,
+            nudges: 0,
             state: Value::Null,
             rev: 0,
             touched: now,
@@ -221,6 +241,52 @@ impl Stage {
         ok(snapshot(&rooms, room))
     }
 
+    /// A co-leader asks the leader to go somewhere: a state of its own, for
+    /// the leader to take over. Needs a leader to ask; the leader itself
+    /// does not nudge.
+    pub fn nudge(
+        &self,
+        room: &str,
+        client: Option<&str>,
+        name: Option<&str>,
+        state: Option<&Value>,
+    ) -> Answer {
+        let Some(client) = client.filter(|c| !c.is_empty()) else {
+            return fail(400, "client id required", None);
+        };
+        let Some(state) = state.filter(|s| s.is_object()) else {
+            return fail(400, "state must be an object", None);
+        };
+        if state.to_string().len() > MAX_STATE_BYTES {
+            return fail(413, "state too large", None);
+        }
+        let now = now_ms();
+        let mut rooms = self.rooms();
+        let Some(leader) = rooms.get(room).and_then(|e| live(&e.leader, now)) else {
+            return fail(409, "nobody leads this room", Some(snapshot(&rooms, room)));
+        };
+        if leader.client == client {
+            return fail(
+                409,
+                "the leader does not nudge",
+                Some(snapshot(&rooms, room)),
+            );
+        }
+        let entry = rooms.get_mut(room).expect("checked above");
+        entry.nudges += 1;
+        entry.nudge = Some(Nudge {
+            id: entry.nudges,
+            client: client.to_string(),
+            name: clean_name(name),
+            state: state.clone(),
+            at: now,
+        });
+        entry.rev += 1;
+        entry.touched = now;
+        self.changed(&rooms, room);
+        ok(snapshot(&rooms, room))
+    }
+
     /// A follower says it is there — and whether it is going along right now.
     pub fn here(
         &self,
@@ -236,6 +302,8 @@ impl Stage {
         let mut rooms = self.rooms();
         let entry = rooms.entry(room.to_string()).or_insert_with(|| Room {
             leader: None,
+            nudge: None,
+            nudges: 0,
             state: Value::Null,
             rev: 0,
             touched: now,
@@ -369,5 +437,45 @@ mod tests {
         assert_eq!(clean_room(" Probe "), Some("Probe".into()));
         assert_eq!(clean_room("a/b"), None);
         assert_eq!(clean_room(&"x".repeat(41)), None);
+    }
+
+    #[test]
+    fn a_co_leader_nudges_the_leader() {
+        let stage = Stage::new(|_| {});
+        let s = json!({ "song": 1 });
+        assert_eq!(
+            stage.nudge("Probe", Some("b"), None, Some(&s)).status,
+            409,
+            "nobody leads"
+        );
+        stage.lead("Probe", Some("a"), Some("Anna"), false);
+        assert_eq!(
+            stage.nudge("Probe", Some("a"), None, Some(&s)).status,
+            409,
+            "not the leader"
+        );
+        assert_eq!(stage.nudge("Probe", None, None, Some(&s)).status, 400);
+        assert_eq!(
+            stage
+                .nudge("Probe", Some("b"), None, Some(&json!([])))
+                .status,
+            400
+        );
+        let big = json!({ "x": "y".repeat(MAX_STATE_BYTES) });
+        assert_eq!(
+            stage.nudge("Probe", Some("b"), None, Some(&big)).status,
+            413
+        );
+        let first = stage.nudge("Probe", Some("b"), Some(" Ben "), Some(&s));
+        assert_eq!(first.status, 200);
+        assert_eq!(first.body["nudge"]["id"], 1);
+        assert_eq!(first.body["nudge"]["name"], "Ben");
+        assert_eq!(first.body["nudge"]["state"]["song"], 1);
+        let second = stage.nudge("Probe", Some("c"), None, Some(&json!({ "song": 2 })));
+        assert_eq!(second.body["nudge"]["id"], 2, "only the latest, numbered");
+        assert_eq!(second.body["nudge"]["client"], "c");
+        assert!(second.body["rev"].as_u64() > first.body["rev"].as_u64());
+        // The leader's own state stays its own.
+        assert_eq!(second.body["state"], Value::Null);
     }
 }

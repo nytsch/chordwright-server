@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.13.0
+
+- Mitleiter auf der gemeinsamen Bühne: Neben dem Leiter kann ein Folger mitleiten. Seine Schritte (Sprung, Start, Stopp, anderes Lied, „Von vorn“, Live-Wunsch) gehen an den Leiter, der sie übernimmt und weiterleitet. Für die App: `POST /api/stage/:raum/nudge` mit `{ state, name? }`. Der Raum trägt den letzten Schritt als `nudge: { id, client, name, state, at }`, `/api/health` sagt `stageNudge: true`. Ältere Apps sehen davon nichts.
 ## 2.12.0
 
 - Push-Mitteilungen: Die iPhone-App kann einem Musiker auch bei geschlossener App melden, dass er eingeteilt wurde, ein Set mit ihm geändert wurde (gesammelt über 5 Minuten), eine Nachricht für ihn da ist oder ein neuer Termin ihn fragt. Der Inhalt ist Ende-zu-Ende verschlüsselt: Nur das Add-on und das Handy lesen ihn, das Relay `push.chordwright.app` und Apple sehen nur einen Platzhalter. Neue Optionen `push` (an) und `push_relay`.

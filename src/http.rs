@@ -20,6 +20,7 @@
 //!   DELETE /api/stage/:room/lead
 //!   POST   /api/stage/:room/here   → a follower is there; body { name, attached }
 //!   DELETE /api/stage/:room/here
+//!   POST   /api/stage/:room/nudge  → a co-leader asks the leader; body { state, name }
 //!   GET    /api/backups            → { backups, everyHours, keep }
 //!   POST   /api/backups            → a snapshot now → 201
 //!   POST   /api/backups/:id/restore → { restored, safety, changed }
@@ -528,6 +529,7 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
                 "backups": true,
                 "changes": true,
                 "stage": true,
+                "stageNudge": true,
                 "pairing": s.pairing.is_some(),
                 "proposals": true,
                 "messages": true,
@@ -1002,7 +1004,10 @@ async fn stage(s: &Arc<Shared>, req: Request<Incoming>, rest: &[String]) -> Resp
             body.get("attached") != Some(&Value::Bool(false)),
         )),
         (Some("here"), 2) if method == Method::DELETE => answer(s.stage.leave(&room, c)),
-        (Some("lead" | "here"), 2) => error(405, "method not allowed"),
+        (Some("nudge"), 2) if method == Method::POST => {
+            answer(s.stage.nudge(&room, c, n, body.get("state")))
+        }
+        (Some("lead" | "here" | "nudge"), 2) => error(405, "method not allowed"),
         _ => error(404, "not found"),
     }
 }
