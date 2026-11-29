@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.13.0
+
+- Mitleiter auf der gemeinsamen Bühne: Neben dem Leiter kann ein Folger mitleiten. Seine Schritte (Sprung, Start, Stopp, anderes Lied, „Von vorn“, Live-Wunsch) gehen an den Leiter, der sie übernimmt und weiterleitet. Für die App: `POST /api/stage/:raum/nudge` mit `{ state, name? }`. Der Raum trägt den letzten Schritt als `nudge: { id, client, name, state, at }`, `/api/health` sagt `stageNudge: true`. Ältere Apps sehen davon nichts.
+
 ## 2.11.0
 
 - QR-Codes in der Web-UI tragen jetzt den Fingerabdruck der eigenen Zertifizierungsstelle (`&pin=`), solange die Verbindung über das Heimnetz geht. Über den Tunnel nicht, dort zeigt Cloudflare ein eigenes Zertifikat. Eine App, die den Fingerabdruck kennt, vertraut genau diesem Server, ohne dass jemand das Zertifikat installiert. Ältere Apps übergehen ihn.
