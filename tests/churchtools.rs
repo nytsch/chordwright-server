@@ -260,6 +260,45 @@ fn dates_services_and_songs_come_through_the_server() {
     }
     assert_eq!(ct.seen.lock().unwrap().len(), before);
 
+    // A musician opens the files of an arrangement, and only those.
+    let asked = |path: &str| {
+        format!(
+            "/api/churchtools/file?url={}",
+            format!("http://127.0.0.1:{}{path}", ct.port)
+                .replace('&', "%26")
+                .replace('?', "%3F")
+        )
+    };
+    let (status, _, body) = request(port, "max-token", &asked("/?q=public/filedownload&id=4"));
+    assert_eq!(
+        (status.as_str(), body.as_slice()),
+        ("200", &b"{title: Lord I Need You}\n[A]Lord"[..])
+    );
+    let before = ct.seen.lock().unwrap().len();
+    for other in [
+        "/api/persons",
+        "/api/files/person/5",
+        "/?q=public/filedownload&id=4/../..",
+        "/api/files/song_arrangement/../x",
+    ] {
+        let (status, _, _) = request(port, "max-token", &asked(other));
+        assert_eq!(status, "403", "{other}");
+    }
+    assert_eq!(
+        ct.seen.lock().unwrap().len(),
+        before,
+        "nothing else goes to ChurchTools"
+    );
+    assert_eq!(
+        get(
+            port,
+            "max-token",
+            "/api/churchtools/file?url=https://example.org/"
+        )
+        .0,
+        "400"
+    );
+
     // A token ChurchTools no longer takes.
     let (status, no) = get(port, "owner", "/api/churchtools/songs/66");
     assert_eq!(status, "502");

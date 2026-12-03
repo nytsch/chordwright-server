@@ -30,7 +30,9 @@
 //! the dates a person serves at. Both look at the page ChurchTools returned.
 //!
 //! Who may: the owner and whoever leads (`Can::leads`) everything; any
-//! musician linked to a person their own dates (`mine`). Otherwise 403
+//! musician linked to a person their own dates (`mine`), and every musician the
+//! files of an arrangement (`file` with a `filedownload` or
+//! `/api/files/song_arrangement/` address), so a block in a set opens on stage. Otherwise 403
 //! `leaders only`. Without ChurchTools 503 `churchtools off`; when ChurchTools
 //! says no 502 `{ error: "upstream", reason: "token" | "failed" | "unreachable" }`,
 //! and 404 when it has no such thing.
@@ -331,6 +333,52 @@ async fn events(
     Ok(answer)
 }
 
+/// `file=` as the path on this instance, or None: the token goes nowhere else.
+fn file_path<'a>(config: &ChurchTools, url: &'a str) -> Option<&'a str> {
+    url.strip_prefix(&config.url)
+        .filter(|rest| rest.starts_with('/'))
+        .filter(|_| !url.contains(['\r', '\n', ' ', '#']))
+}
+
+/// Where ChurchTools keeps the files of a song's arrangement: the public
+/// download of a file (its `fileUrl`, hashed per file) and the arrangement's
+/// own files. Nothing else of the instance is a musician's to fetch.
+fn is_arrangement_file(path: &str) -> bool {
+    let path = path.split('#').next().unwrap_or(path);
+    !path.contains("..")
+        && (path.starts_with("/?q=public/filedownload&")
+            || path.starts_with("/api/files/song_arrangement/"))
+}
+
+async fn file_reply(config: &ChurchTools, path: &str) -> Result<Answer, Refusal> {
+    let reply = get(config, path, false).await?;
+    Ok(Answer::File {
+        content_type: reply
+            .content_type
+            .unwrap_or_else(|| "application/octet-stream".into()),
+        body: reply.body,
+    })
+}
+
+/// `GET file?url=` for the owner and who leads: any file of this instance.
+async fn file(config: &ChurchTools, url: Option<String>) -> Result<Answer, Refusal> {
+    let url = url.ok_or_else(|| refuse(400, "url missing"))?;
+    let path =
+        file_path(config, &url).ok_or_else(|| refuse(400, "not a file of this ChurchTools"))?;
+    file_reply(config, path).await
+}
+
+/// The same for a musician: only a file of an arrangement.
+async fn file_of_arrangement(config: &ChurchTools, url: Option<String>) -> Result<Answer, Refusal> {
+    let url = url.ok_or_else(|| refuse(400, "url missing"))?;
+    let path =
+        file_path(config, &url).ok_or_else(|| refuse(400, "not a file of this ChurchTools"))?;
+    if !is_arrangement_file(path) {
+        return Err(refuse(403, "leaders only"));
+    }
+    file_reply(config, path).await
+}
+
 /// One request of the app to `/api/churchtools/<parts>`. `caller`: None the
 /// owner, else the musician.
 pub async fn answer(
@@ -359,6 +407,11 @@ pub async fn answer(
         return events(&config, &member_of, &query, Some(person))
             .await
             .map(Answer::Json);
+    }
+    // A file of a song's arrangement is for everyone who plays: what a set
+    // block links to has to open on stage, whoever holds the phone.
+    if part(0) == Some("file") && parts.len() == 1 && !leads {
+        return file_of_arrangement(&config, param("url")).await;
     }
     if !leads {
         return Err(refuse(403, "leaders only"));
@@ -411,22 +464,7 @@ pub async fn answer(
         (Some("songs"), Some(id), 2) if is_id(id) => {
             get_json(&config, &format!("/api/songs/{id}")).await?
         }
-        (Some("file"), None, 1) => {
-            let url = param("url").ok_or_else(|| refuse(400, "url missing"))?;
-            // Only files of this instance: the token goes nowhere else.
-            let path = url
-                .strip_prefix(&config.url)
-                .filter(|rest| rest.starts_with('/'))
-                .filter(|_| !url.contains(['\r', '\n', ' ', '#']))
-                .ok_or_else(|| refuse(400, "not a file of this ChurchTools"))?;
-            let reply = get(&config, path, false).await?;
-            return Ok(Answer::File {
-                content_type: reply
-                    .content_type
-                    .unwrap_or_else(|| "application/octet-stream".into()),
-                body: reply.body,
-            });
-        }
+        (Some("file"), None, 1) => return file(&config, param("url")).await,
         _ => return Err(refuse(404, "not found")),
     };
     Ok(Answer::Json(json))
