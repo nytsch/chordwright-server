@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.14.1
+
+- ChurchTools: Eine Datei, die ChurchTools auf seinen Speicher weiterleitet, kommt jetzt an: der Server folgt bis zu drei Weiterleitungen, aber nur innerhalb der eigenen Instanz (der Token geht nirgends sonst hin). Antwortet ChurchTools mit einem Status, den der Server nicht kennt, steht er in der Antwort (`{ error: "upstream", reason: "failed", status }`) und im Log.
+
 ## 2.14.0
 
 - ChurchTools: Jeder Musiker darf die Dateien eines Arrangements holen (`GET /api/churchtools/file?url=`), damit ein PDF, das ein Block im Set aus ChurchTools verlinkt, auf der Bühne bei jedem aufgeht. Erlaubt sind nur Adressen der eigenen Instanz mit `?q=public/filedownload&…` oder `/api/files/song_arrangement/…`; alles andere bleibt Leitung und Besitzer vorbehalten (403 `leaders only`).

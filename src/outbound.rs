@@ -59,6 +59,8 @@ fn tls_connector() -> tokio_rustls::TlsConnector {
 pub struct Reply {
     pub status: u16,
     pub content_type: Option<String>,
+    /// `Location` of a redirect.
+    pub location: Option<String>,
     pub body: Bytes,
 }
 
@@ -128,6 +130,11 @@ where
         .get("content-type")
         .and_then(|v| v.to_str().ok())
         .map(String::from);
+    let location = response
+        .headers()
+        .get("location")
+        .and_then(|v| v.to_str().ok())
+        .map(String::from);
     let body = Limited::new(response.into_body(), max)
         .collect()
         .await
@@ -136,6 +143,7 @@ where
     Ok(Reply {
         status,
         content_type,
+        location,
         body,
     })
 }

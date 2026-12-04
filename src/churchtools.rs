@@ -156,6 +156,15 @@ fn upstream(reason: &str) -> Refusal {
     }
 }
 
+/// ChurchTools answered with a status nothing here knows what to do with:
+/// it goes along, so the web UI and the log can say what it was.
+fn upstream_status(status: u16) -> Refusal {
+    Refusal {
+        status: 502,
+        body: json!({ "error": "upstream", "reason": "failed", "status": status }),
+    }
+}
+
 /// What the app gets.
 pub enum Answer {
     Json(Value),
@@ -180,6 +189,12 @@ fn enc(s: &str) -> String {
 
 /// One GET to ChurchTools at `path` (from the instance's root), with the token.
 async fn get(config: &ChurchTools, path: &str, json: bool) -> Result<Reply, Refusal> {
+    let reply = get_raw(config, path, json).await?;
+    checked(reply, path)
+}
+
+/// The answer as it came, whatever its status.
+async fn get_raw(config: &ChurchTools, path: &str, json: bool) -> Result<Reply, Refusal> {
     let accept = if json { "application/json" } else { "*/*" };
     let request = Request::get("/")
         .header("authorization", format!("Login {}", config.token))
@@ -194,13 +209,18 @@ async fn get(config: &ChurchTools, path: &str, json: bool) -> Result<Reply, Refu
             eprintln!("churchtools: {e}");
             upstream("unreachable")
         })?;
+    Ok(reply)
+}
+
+/// 2xx goes on; what else ChurchTools says is told as it is.
+fn checked(reply: Reply, path: &str) -> Result<Reply, Refusal> {
     match reply.status {
         200..=299 => Ok(reply),
         401 | 403 => Err(upstream("token")),
         404 => Err(refuse(404, "not found")),
         status => {
             eprintln!("churchtools: {path}: {status}");
-            Err(upstream("failed"))
+            Err(upstream_status(status))
         }
     }
 }
@@ -350,8 +370,35 @@ fn is_arrangement_file(path: &str) -> bool {
             || path.starts_with("/api/files/song_arrangement/"))
 }
 
+/// Where a redirect leads, as a path on this instance: ChurchTools sends a
+/// file on to its storage under its own address; anywhere else it does not go,
+/// the token would go with it.
+fn redirect_path(config: &ChurchTools, location: &str) -> Option<String> {
+    if let Some(rest) = location.strip_prefix(&config.url) {
+        return rest.starts_with('/').then(|| rest.to_string());
+    }
+    if location.starts_with('/') && !location.starts_with("//") {
+        return Some(location.to_string());
+    }
+    None
+}
+
 async fn file_reply(config: &ChurchTools, path: &str) -> Result<Answer, Refusal> {
-    let reply = get(config, path, false).await?;
+    let mut path = path.to_string();
+    let mut reply = get_raw(config, &path, false).await?;
+    // A file is sometimes a redirect to where ChurchTools keeps it.
+    for _ in 0..3 {
+        let Some(next) = matches!(reply.status, 301 | 302 | 303 | 307 | 308)
+            .then(|| reply.location.as_deref())
+            .flatten()
+            .and_then(|l| redirect_path(config, l))
+        else {
+            break;
+        };
+        path = next;
+        reply = get_raw(config, &path, false).await?;
+    }
+    let reply = checked(reply, &path)?;
     Ok(Answer::File {
         content_type: reply
             .content_type

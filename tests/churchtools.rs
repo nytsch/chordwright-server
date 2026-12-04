@@ -342,3 +342,72 @@ fn dates_services_and_songs_come_through_the_server() {
     drop(server);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A file ChurchTools sends on to its storage still comes through — under its own address; elsewhere it does not go.
+#[test]
+fn file_redirects_stay_on_the_instance() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let ct_port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut first = String::new();
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if first.is_empty() {
+                    first = line.clone();
+                }
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+            }
+            let path = first.split(' ').nth(1).unwrap_or("").to_string();
+            let answer = match path.as_str() {
+                "/?q=public/filedownload&id=1" => "HTTP/1.1 302 Found\r\nlocation: /storage/a.pdf\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_string(),
+                "/?q=public/filedownload&id=2" => "HTTP/1.1 302 Found\r\nlocation: https://example.org/a.pdf\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_string(),
+                "/?q=public/filedownload&id=3" => "HTTP/1.1 302 Found\r\nlocation: /?q=public/filedownload&id=3\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_string(),
+                "/storage/a.pdf" => "HTTP/1.1 200 OK\r\ncontent-type: application/pdf\r\ncontent-length: 4\r\nconnection: close\r\n\r\n%PDF".to_string(),
+                _ => "HTTP/1.1 500 X\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_string(),
+            };
+            stream.write_all(answer.as_bytes()).unwrap();
+        }
+    });
+    let dir = std::env::temp_dir().join(format!("cw-ct-redirect-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let server = Server::start(Options {
+        dir: dir.clone(),
+        token: "owner".into(),
+        port: 0,
+        ..Options::default()
+    })
+    .unwrap();
+    let port = server.ready().port;
+    let config = ChurchTools::new(
+        &format!("http://127.0.0.1:{ct_port}"),
+        "geheimer-login-token-0815",
+    )
+    .unwrap();
+    assert!(server.hub().set_churchtools(None, Some(config)));
+    let asked = |id: u32| {
+        let url = format!("http://127.0.0.1:{ct_port}/?q=public/filedownload&id={id}")
+            .replace('&', "%26")
+            .replace('?', "%3F");
+        request(port, "owner", &format!("/api/churchtools/file?url={url}"))
+    };
+    let (status, _, body) = asked(1);
+    assert_eq!((status.as_str(), body.as_slice()), ("200", &b"%PDF"[..]));
+    // Out of the instance: not followed, and the status is told.
+    let (status, _, body) = asked(2);
+    assert_eq!(status, "502");
+    let said: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        (said["reason"].clone(), said["status"].clone()),
+        (json!("failed"), json!(302))
+    );
+    // A circle ends after a few rounds.
+    assert_eq!(asked(3).0, "502");
+    drop(server);
+    let _ = std::fs::remove_dir_all(&dir);
+}
