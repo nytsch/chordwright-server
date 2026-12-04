@@ -61,6 +61,8 @@ pub struct Reply {
     pub content_type: Option<String>,
     /// `Location` of a redirect.
     pub location: Option<String>,
+    /// What the answer sets (`Set-Cookie`), as `name=value`, without its attributes.
+    pub cookies: Vec<String>,
     pub body: Bytes,
 }
 
@@ -135,6 +137,15 @@ where
         .get("location")
         .and_then(|v| v.to_str().ok())
         .map(String::from);
+    let cookies = response
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .filter_map(|v| v.split(';').next())
+        .map(|v| v.trim().to_string())
+        .filter(|v| v.contains('='))
+        .collect();
     let body = Limited::new(response.into_body(), max)
         .collect()
         .await
@@ -144,6 +155,7 @@ where
         status,
         content_type,
         location,
+        cookies,
         body,
     })
 }

@@ -189,20 +189,29 @@ fn enc(s: &str) -> String {
 
 /// One GET to ChurchTools at `path` (from the instance's root), with the token.
 async fn get(config: &ChurchTools, path: &str, json: bool) -> Result<Reply, Refusal> {
-    let reply = get_raw(config, path, json).await?;
+    let reply = get_raw(config, path, json, &[]).await?;
     checked(reply, path)
 }
 
 /// The answer as it came, whatever its status.
-async fn get_raw(config: &ChurchTools, path: &str, json: bool) -> Result<Reply, Refusal> {
+/// `cookies`: what ChurchTools set on the way here, `name=value` each.
+async fn get_raw(
+    config: &ChurchTools,
+    path: &str,
+    json: bool,
+    cookies: &[String],
+) -> Result<Reply, Refusal> {
     let accept = if json { "application/json" } else { "*/*" };
-    let request = Request::get("/")
+    let mut request = Request::get("/")
         .header("authorization", format!("Login {}", config.token))
         .header("accept", accept)
         .header(
             "user-agent",
             concat!("chordwright-server/", env!("CARGO_PKG_VERSION")),
         );
+    if !cookies.is_empty() {
+        request = request.header("cookie", cookies.join("; "));
+    }
     let reply = outbound::fetch(&config.url, request, path, Bytes::new(), TIMEOUT, MAX_BYTES)
         .await
         .map_err(|e| {
@@ -383,10 +392,21 @@ fn redirect_path(config: &ChurchTools, location: &str) -> Option<String> {
     None
 }
 
+/// What was set replaces what was there under the same name.
+fn remember(jar: &mut Vec<String>, set: &[String]) {
+    for cookie in set {
+        let name = cookie.split('=').next().unwrap_or_default();
+        jar.retain(|c| c.split('=').next().unwrap_or_default() != name);
+        jar.push(cookie.clone());
+    }
+}
+
 async fn file_reply(config: &ChurchTools, path: &str) -> Result<Answer, Refusal> {
     let mut path = path.to_string();
-    let mut reply = get_raw(config, &path, false).await?;
-    // A file is sometimes a redirect to where ChurchTools keeps it.
+    let mut cookies: Vec<String> = Vec::new();
+    let mut reply = get_raw(config, &path, false, &cookies).await?;
+    // A file is sometimes a redirect — to where ChurchTools keeps it, or to the
+    // same address once it has set a cookie. Cookies go back only to this instance.
     for _ in 0..3 {
         let Some(next) = matches!(reply.status, 301 | 302 | 303 | 307 | 308)
             .then(|| reply.location.as_deref())
@@ -395,8 +415,9 @@ async fn file_reply(config: &ChurchTools, path: &str) -> Result<Answer, Refusal>
         else {
             break;
         };
+        remember(&mut cookies, &reply.cookies);
         path = next;
-        reply = get_raw(config, &path, false).await?;
+        reply = get_raw(config, &path, false, &cookies).await?;
     }
     let reply = checked(reply, &path)?;
     Ok(Answer::File {

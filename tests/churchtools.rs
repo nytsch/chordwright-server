@@ -353,18 +353,24 @@ fn file_redirects_stay_on_the_instance() {
             let mut stream = stream.unwrap();
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut first = String::new();
+            let mut cookie = false;
             loop {
                 let mut line = String::new();
                 reader.read_line(&mut line).unwrap();
                 if first.is_empty() {
                     first = line.clone();
                 }
+                cookie |=
+                    line.to_lowercase().starts_with("cookie: ") && line.contains("language=de");
                 if line == "\r\n" || line.is_empty() {
                     break;
                 }
             }
             let path = first.split(' ').nth(1).unwrap_or("").to_string();
             let answer = match path.as_str() {
+                // Sets a cookie and asks again; with the cookie the file comes.
+                "/?q=public/filedownload&id=4" if !cookie => "HTTP/1.1 302 Found\r\nset-cookie: language=de; Max-Age=60; path=/; HttpOnly; secure\r\nlocation: /?q=public/filedownload&id=4\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_string(),
+                "/?q=public/filedownload&id=4" => "HTTP/1.1 200 OK\r\ncontent-type: application/pdf\r\ncontent-length: 4\r\nconnection: close\r\n\r\n%PDF".to_string(),
                 "/?q=public/filedownload&id=1" => "HTTP/1.1 302 Found\r\nlocation: /storage/a.pdf\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_string(),
                 "/?q=public/filedownload&id=2" => "HTTP/1.1 302 Found\r\nlocation: https://example.org/a.pdf\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_string(),
                 "/?q=public/filedownload&id=3" => "HTTP/1.1 302 Found\r\nlocation: /?q=public/filedownload&id=3\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_string(),
@@ -408,6 +414,9 @@ fn file_redirects_stay_on_the_instance() {
     );
     // A circle ends after a few rounds.
     assert_eq!(asked(3).0, "502");
+    // Redirected to itself once a cookie is set: the cookie goes along, the file comes.
+    let (status, _, body) = asked(4);
+    assert_eq!((status.as_str(), body.as_slice()), ("200", &b"%PDF"[..]));
     drop(server);
     let _ = std::fs::remove_dir_all(&dir);
 }

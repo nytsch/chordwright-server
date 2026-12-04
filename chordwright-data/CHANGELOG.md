@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.14.2
+
+- ChurchTools: Der Download einer Datei klappt auch, wenn ChurchTools beim ersten Aufruf ein Cookie setzt und auf dieselbe Adresse weiterleitet (so liefert `?q=public/filedownload` bei einer Anmeldung per Token). Der Server schickt die Cookies der Weiterleitungen beim nächsten Aufruf mit, nur an dieselbe Instanz.
+
 ## 2.14.1
 
 - ChurchTools: Eine Datei, die ChurchTools auf seinen Speicher weiterleitet, kommt jetzt an: der Server folgt bis zu drei Weiterleitungen, aber nur innerhalb der eigenen Instanz (der Token geht nirgends sonst hin). Antwortet ChurchTools mit einem Status, den der Server nicht kennt, steht er in der Antwort (`{ error: "upstream", reason: "failed", status }`) und im Log.
