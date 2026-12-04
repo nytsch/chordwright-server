@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.14.0
+
+- ChurchTools: Jeder Musiker darf die Dateien eines Arrangements holen (`GET /api/churchtools/file?url=`), damit ein PDF, das ein Block im Set aus ChurchTools verlinkt, auf der Bühne bei jedem aufgeht. Erlaubt sind nur Adressen der eigenen Instanz mit `?q=public/filedownload&…` oder `/api/files/song_arrangement/…`; alles andere bleibt Leitung und Besitzer vorbehalten (403 `leaders only`).
+
 ## 2.13.0
 
 - Mitleiter auf der gemeinsamen Bühne: Neben dem Leiter kann ein Folger mitleiten. Seine Schritte (Sprung, Start, Stopp, anderes Lied, „Von vorn“, Live-Wunsch) gehen an den Leiter, der sie übernimmt und weiterleitet. Für die App: `POST /api/stage/:raum/nudge` mit `{ state, name? }`. Der Raum trägt den letzten Schritt als `nudge: { id, client, name, state, at }`, `/api/health` sagt `stageNudge: true`. Ältere Apps sehen davon nichts.
