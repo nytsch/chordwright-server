@@ -55,8 +55,8 @@ use crate::Member;
 const TIMEOUT: Duration = Duration::from_secs(30);
 /// At most this much comes back, JSON or file.
 const MAX_BYTES: usize = 16 << 20;
-/// Pages: ChurchTools' own limit is the upper bound, this the server's.
-const MAX_LIMIT: u32 = 500;
+/// Pages: ChurchTools takes at most 100 per page (more is a 400).
+const MAX_LIMIT: u32 = 100;
 
 /// What a library talks to ChurchTools with.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -232,7 +232,10 @@ fn checked(reply: Reply, path: &str) -> Result<Reply, Refusal> {
         401 | 403 => Err(upstream("token")),
         404 => Err(refuse(404, "not found")),
         status => {
-            eprintln!("churchtools: {path}: {status}");
+            // What ChurchTools says is why: the log keeps the start of it.
+            let said =
+                String::from_utf8_lossy(&reply.body[..reply.body.len().min(300)]).into_owned();
+            eprintln!("churchtools: {path}: {status} {said}");
             Err(upstream_status(status))
         }
     }
@@ -350,11 +353,7 @@ async fn events(
     query: &str,
     person: Option<i64>,
 ) -> Result<Value, Refusal> {
-    let mut answer = get_json(
-        config,
-        &format!("/api/events?include%5B%5D=eventServices{query}"),
-    )
-    .await?;
+    let mut answer = get_json(config, &format!("/api/events?include=eventServices{query}")).await?;
     if let Some(list) = answer["data"].as_array_mut() {
         if let Some(person) = person {
             list.retain(|e| serves(e, person));
@@ -503,11 +502,8 @@ pub async fn answer(
             events(&config, &member_of, &query, person).await?
         }
         (Some("events"), Some(id), 2) if is_id(id) => {
-            let mut event = get_json(
-                &config,
-                &format!("/api/events/{id}?include%5B%5D=eventServices"),
-            )
-            .await?;
+            let mut event =
+                get_json(&config, &format!("/api/events/{id}?include=eventServices")).await?;
             mark_services(&mut event["data"], &member_of);
             // Not every date has an agenda; then there is none.
             let agenda = match get_json(&config, &format!("/api/events/{id}/agenda")).await {
@@ -797,7 +793,7 @@ mod tests {
         };
         assert_eq!(
             paging(&given(&[("from", "2026-12-01"), ("limit", "9999")]), true).unwrap(),
-            "&from=2026-12-01&limit=500"
+            "&from=2026-12-01&limit=100"
         );
         assert_eq!(
             paging(&given(&[("to", "morgen")]), true)

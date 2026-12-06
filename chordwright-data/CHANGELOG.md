@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.15.1
+
+- ChurchTools: Die Termine kommen wieder (`/api/churchtools/events`, `/events/:id`). ChurchTools lehnte die Abfrage mit 400 ab, weil der Server `include[]=eventServices` als Liste schickte; ChurchTools erwartet `include=eventServices`. Eine Seite hat jetzt höchstens 100 Einträge, wie ChurchTools es verlangt. Sagt ChurchTools Nein, steht der Anfang seiner Begründung im Log.
+
 ## 2.15.0
 
 - ChurchTools: Die Songs eines Sets lassen sich in den Ablaufplan eines Termins eintragen, der schon einen hat: `POST /api/churchtools/events/:id/agenda` mit `{ songs: [{ title }] }` zeigt erst, was passiert (je Song `add`, `present` oder `missing`, dazu wohin), mit `write: true` trägt der Server die neuen Songs ein, hinter dem letzten Song des Ablaufs und mit dem Standard-Arrangement. Er fügt nur hinzu, nichts wird geändert oder gelöscht. Nur Besitzer und Leitung. Der Benutzer des Tokens braucht in ChurchTools das Recht, Ablaufpläne zu bearbeiten.
