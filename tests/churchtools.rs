@@ -52,6 +52,18 @@ fn fake(answer: fn(&str) -> (u16, &'static str, String)) -> Fake {
                 head.push_str(&line);
             }
             let path = head.split(' ').nth(1).unwrap_or("").to_string();
+            // A write carries a body: read it, keep it with the head.
+            let length = head
+                .lines()
+                .find_map(|l| {
+                    l.to_lowercase()
+                        .strip_prefix("content-length:")
+                        .map(|n| n.trim().parse::<usize>().unwrap_or(0))
+                })
+                .unwrap_or(0);
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let head = format!("{head}\r\n{}", String::from_utf8_lossy(&body));
             kept.lock().unwrap().push(head);
             let (status, kind, body) = answer(&path);
             write!(
@@ -96,11 +108,20 @@ fn churchtools(path: &str) -> (u16, &'static str, String) {
         "/api/events/1/agenda" => (
             200,
             json,
-            json!({ "data": { "items": [{ "type": "song", "song": { "songId": 77, "arrangementId": 3, "title": "Lord I Need You", "key": "A" } }] } })
+            json!({ "data": { "id": 40, "isLocked": false, "items": [{ "id": 41, "type": "song", "title": "Lord I Need You", "song": { "songId": 77, "arrangementId": 3, "title": "Lord I Need You", "key": "A" } }] } })
                 .to_string(),
         ),
         "/api/events/2" => (200, json, json!({ "data": event(2, "Lobpreisabend", &[]) }).to_string()),
         "/api/events/2/agenda" => (404, json, json!({ "message": "no agenda" }).to_string()),
+        "/api/songs" if path.contains("name=Way%20Maker") => (
+            200,
+            json,
+            json!({ "data": [{ "id": 88, "name": "Way Maker", "arrangements": [
+                { "id": 80, "name": "Alt", "isDefault": false },
+                { "id": 81, "name": "Standard", "isDefault": true } ] }] })
+            .to_string(),
+        ),
+        "/api/events/1/agenda/items" => (201, json, json!({ "data": { "id": 500 } }).to_string()),
         "/api/songs" => (
             200,
             json,
@@ -418,5 +439,108 @@ fn file_redirects_stay_on_the_instance() {
     let (status, _, body) = asked(4);
     assert_eq!((status.as_str(), body.as_slice()), ("200", &b"%PDF"[..]));
     drop(server);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn post(port: u16, token: &str, path: &str, body: &Value) -> (String, Value) {
+    let body = body.to_string();
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(
+        stream,
+        "POST {path} HTTP/1.1\r\nhost: x\r\nauthorization: Bearer {token}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).unwrap();
+    let at = answer.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let head = String::from_utf8_lossy(&answer[..at]).to_string();
+    (
+        head[9..12].to_string(),
+        serde_json::from_slice(&answer[at + 4..]).unwrap_or(Value::Null),
+    )
+}
+
+#[test]
+fn a_set_goes_into_an_agenda_after_a_preview() {
+    let dir = std::env::temp_dir().join(format!("cw-churchtools-agenda-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let server = Server::start(Options {
+        dir: dir.clone(),
+        token: "owner".into(),
+        members: vec![
+            member("lea", Can::Sets, Some(11)),
+            member("max", Can::Read, Some(12)),
+        ],
+        port: 0,
+        ..Options::default()
+    })
+    .unwrap();
+    let port = server.ready().port;
+    let ct = fake(churchtools);
+    let config = ChurchTools::new(
+        &format!("http://127.0.0.1:{}/", ct.port),
+        "geheimer-login-token-0815",
+    )
+    .unwrap();
+    assert!(server.hub().set_churchtools(None, Some(config)));
+    let set = json!({ "songs": [{ "title": "Lord I need you" }, { "title": "Way Maker" }, { "title": "Gibt es nicht" }] });
+    let writes = |ct: &Fake| {
+        ct.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|h| h.starts_with("POST"))
+            .count()
+    };
+
+    // Only who leads.
+    assert_eq!(
+        post(port, "max-token", "/api/churchtools/events/1/agenda", &set).0,
+        "403"
+    );
+    // A date without an agenda gets none.
+    assert_eq!(
+        post(port, "owner", "/api/churchtools/events/2/agenda", &set).0,
+        "404"
+    );
+
+    // The preview writes nothing.
+    let (status, plan) = post(port, "lea-token", "/api/churchtools/events/1/agenda", &set);
+    assert_eq!(status, "200", "{plan}");
+    let status: Vec<&str> = plan["songs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["status"].as_str().unwrap())
+        .collect();
+    assert_eq!(status, ["present", "add", "missing"]);
+    assert_eq!(plan["songs"][1]["song"]["arrangementId"], json!(81));
+    assert_eq!(plan["after"]["id"], json!(41));
+    assert_eq!(writes(&ct), 0);
+
+    // With `write` only the new song goes in, after the last song.
+    let mut go = set.clone();
+    go["write"] = json!(true);
+    let (status, done) = post(port, "lea-token", "/api/churchtools/events/1/agenda", &go);
+    assert_eq!(status, "200", "{done}");
+    assert_eq!(done["written"], json!(1));
+    let seen = ct.seen.lock().unwrap().clone();
+    let sent: Vec<&String> = seen.iter().filter(|h| h.starts_with("POST")).collect();
+    assert_eq!(sent.len(), 1);
+    assert!(
+        sent[0].starts_with("POST /api/events/1/agenda/items?after_id=41 HTTP/1.1"),
+        "{}",
+        sent[0]
+    );
+    assert!(sent[0].contains("Login geheimer-login-token-0815"));
+    let body: Value = serde_json::from_str(sent[0].rsplit("\r\n").next().unwrap()).unwrap();
+    assert_eq!(
+        body,
+        json!({ "type": "song", "arrangementId": 81, "title": "Way Maker" })
+    );
+
+    // Nothing else is written.
+    assert_eq!(post(port, "owner", "/api/churchtools/songs", &set).0, "405");
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.15.0
+
+- ChurchTools: Die Songs eines Sets lassen sich in den Ablaufplan eines Termins eintragen, der schon einen hat: `POST /api/churchtools/events/:id/agenda` mit `{ songs: [{ title }] }` zeigt erst, was passiert (je Song `add`, `present` oder `missing`, dazu wohin), mit `write: true` trägt der Server die neuen Songs ein, hinter dem letzten Song des Ablaufs und mit dem Standard-Arrangement. Er fügt nur hinzu, nichts wird geändert oder gelöscht. Nur Besitzer und Leitung. Der Benutzer des Tokens braucht in ChurchTools das Recht, Ablaufpläne zu bearbeiten.
+
 ## 2.14.2
 
 - ChurchTools: Der Download einer Datei klappt auch, wenn ChurchTools beim ersten Aufruf ein Cookie setzt und auf dieselbe Adresse weiterleitet (so liefert `?q=public/filedownload` bei einer Anmeldung per Token). Der Server schickt die Cookies der Weiterleitungen beim nächsten Aufruf mit, nur an dieselbe Instanz.

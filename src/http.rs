@@ -445,7 +445,8 @@ fn kind_of(part: Option<&str>, method: &Method) -> &'static str {
         Some("health" | "time") => "check",
         Some("stage") => "stage",
         Some("assistant") => "assistant",
-        Some("churchtools") => "read",
+        Some("churchtools") if method == Method::GET => "read",
+        Some("churchtools") => "write",
         Some("backups") => "backups",
         Some("proposals" | "messages") if method == Method::GET => "read",
         Some("proposals" | "messages") => "write",
@@ -674,6 +675,19 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
                     .header("cache-control", "no-store")
                     .body(Full::new(body).boxed())
                     .expect("valid response"),
+                Err(no) => send(no.status, no.body),
+            };
+        }
+        Some("churchtools") if method == Method::POST => {
+            let limited = http_body_util::Limited::new(req.into_body(), 1 << 20);
+            let body = match limited.collect().await {
+                Ok(b) => serde_json::from_slice::<Value>(&b.to_bytes()).unwrap_or(Value::Null),
+                Err(_) => return error(413, "too large"),
+            };
+            let answer =
+                churchtools::write(s.churchtools(), access.member(), &parts[2..], &body).await;
+            return match answer {
+                Ok(v) => send(200, v),
                 Err(no) => send(no.status, no.body),
             };
         }

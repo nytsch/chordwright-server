@@ -6,7 +6,9 @@
 //! the app asks the server, the server asks ChurchTools with the token, and
 //! what comes back is ChurchTools' own answer (`{ data, meta }`), passed on.
 //! The token never goes to the app and never into a backup. Only GETs go
-//! through, each route by name: what the app sends reaches ChurchTools only
+//! through, each route by name — and one write: the songs of a set into the
+//! agenda a date already has, after the app has shown what would change
+//! (`to_agenda`; it only adds, nothing is changed or taken out): what the app sends reaches ChurchTools only
 //! as the ids and filters below — and, for `file`, as an address that must be
 //! on this ChurchTools instance (the `fileUrl` of an arrangement's file), so
 //! the token is never sent anywhere else.
@@ -21,6 +23,8 @@
 //!   GET /api/churchtools/songs/:id       → one song
 //!   GET /api/churchtools/file?url=       → a file of an arrangement (ChordPro, SongBeamer, PDF…), as it is
 //!   GET /api/churchtools/mine?from=&to=  → the dates the caller serves at
+//!   POST /api/churchtools/events/:id/agenda { songs: [{ title }], write }
+//!                                        → a set's songs into the date's agenda: a preview, with `write` for real
 //! ```
 //!
 //! A musician is linked to a ChurchTools person by its id (`Member::churchtools`,
@@ -538,6 +542,207 @@ pub async fn answer(
     Ok(Answer::Json(json))
 }
 
+/// Most songs one set may put into an agenda at once.
+const MAX_SONGS: usize = 100;
+
+/// `Großer Gott, wir loben Dich!` → `großer gott wir loben dich`: how a title
+/// in a set is matched to a song in ChurchTools.
+pub fn title_key(title: &str) -> String {
+    title
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+        .collect::<String>()
+        .to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Of a page of ChurchTools' songs, the one called `title`, with the
+/// arrangement it would bring: the default one, else the first.
+fn match_song(songs: &Value, title: &str) -> Option<Value> {
+    let key = title_key(title);
+    let song = songs
+        .as_array()?
+        .iter()
+        .find(|s| title_key(s["name"].as_str().unwrap_or("")) == key)?;
+    let arrangement = song["arrangements"]
+        .as_array()
+        .and_then(|a| a.iter().find(|a| a["isDefault"] == true).or(a.first()))
+        .cloned()
+        .unwrap_or(Value::Null);
+    Some(json!({
+        "id": song["id"],
+        "name": song["name"],
+        "arrangementId": arrangement["id"],
+        "arrangement": arrangement["name"],
+    }))
+}
+
+/// What a set would do to an agenda: each song of the set `add`, `present`
+/// (the agenda has that song already, or the set has it twice) or `missing`
+/// (no song of that title in ChurchTools, or one without an arrangement).
+/// `found`: per title what `match_song` gave. Nothing in the agenda is
+/// changed or taken out.
+pub fn plan_agenda(agenda: &Value, titles: &[String], found: &[Option<Value>]) -> Value {
+    let items = agenda["items"].as_array().cloned().unwrap_or_default();
+    let mut there: Vec<i64> = items
+        .iter()
+        .filter(|i| i["type"] == "song")
+        .filter_map(|i| i["song"]["songId"].as_i64())
+        .collect();
+    let songs: Vec<Value> = titles
+        .iter()
+        .zip(found)
+        .map(|(title, song)| match song {
+            None => json!({ "title": title, "status": "missing" }),
+            Some(song) => {
+                let id = song["id"].as_i64().unwrap_or(0);
+                let status = if there.contains(&id) {
+                    "present"
+                } else if song["arrangementId"].is_null() {
+                    "missing"
+                } else {
+                    there.push(id);
+                    "add"
+                };
+                json!({ "title": title, "status": status, "song": song })
+            }
+        })
+        .collect();
+    // New songs go after the last song of the agenda, else at its end.
+    let after = items
+        .iter()
+        .rev()
+        .find(|i| i["type"] == "song")
+        .or(items.last());
+    json!({
+        "agenda": {
+            "id": agenda["id"],
+            "name": agenda["name"],
+            "locked": agenda["isLocked"] == true,
+            "items": items.len(),
+        },
+        "after": after.map(|i| json!({ "id": i["id"], "title": i["title"] })),
+        "songs": songs,
+    })
+}
+
+/// One write to ChurchTools: `POST` with a JSON body.
+async fn post_json(config: &ChurchTools, path: &str, body: &Value) -> Result<Value, Refusal> {
+    let request = Request::post("/")
+        .header("authorization", format!("Login {}", config.token))
+        .header("accept", "application/json")
+        .header("content-type", "application/json")
+        .header(
+            "user-agent",
+            concat!("chordwright-server/", env!("CARGO_PKG_VERSION")),
+        );
+    let body = Bytes::from(serde_json::to_vec(body).unwrap_or_default());
+    let reply = outbound::fetch(&config.url, request, path, body, TIMEOUT, MAX_BYTES)
+        .await
+        .map_err(|e| {
+            eprintln!("churchtools: {e}");
+            upstream("unreachable")
+        })?;
+    // A locked agenda, a song ChurchTools no longer has: ChurchTools says no.
+    if matches!(reply.status, 409 | 422) {
+        eprintln!("churchtools: {path}: {}", reply.status);
+        return Err(Refusal {
+            status: 409,
+            body: json!({ "error": "refused", "status": reply.status }),
+        });
+    }
+    Ok(checked(reply, path)?.json())
+}
+
+/// `POST events/:id/agenda { songs: [{ title }], write }`: the songs of a set
+/// into the agenda of a date that already has one. Without `write` only what
+/// would happen (`plan_agenda`); with it the songs marked `add` go in, in the
+/// set's order, and `written` says how many.
+async fn to_agenda(config: &ChurchTools, id: &str, body: &Value) -> Result<Value, Refusal> {
+    let titles: Vec<String> = body["songs"]
+        .as_array()
+        .ok_or_else(|| refuse(400, "songs missing"))?
+        .iter()
+        .filter_map(|s| s["title"].as_str())
+        .map(|t| t.trim().chars().take(200).collect::<String>())
+        .filter(|t| !t.is_empty())
+        .collect();
+    if titles.is_empty() {
+        return Err(refuse(400, "songs missing"));
+    }
+    if titles.len() > MAX_SONGS {
+        return Err(refuse(400, "too many songs"));
+    }
+    let agenda = match get_json(config, &format!("/api/events/{id}/agenda")).await {
+        Ok(a) if !a["data"].is_null() => a["data"].clone(),
+        Ok(_) => return Err(refuse(404, "no agenda")),
+        Err(no) if no.status == 404 => return Err(refuse(404, "no agenda")),
+        Err(no) => return Err(no),
+    };
+    let mut found = Vec::with_capacity(titles.len());
+    for title in &titles {
+        let songs = get_json(config, &format!("/api/songs?name={}&limit=50", enc(title))).await?;
+        found.push(match_song(&songs["data"], title));
+    }
+    let mut plan = plan_agenda(&agenda, &titles, &found);
+    if body["write"] != true {
+        return Ok(plan);
+    }
+    if plan["agenda"]["locked"] == true {
+        return Err(refuse(409, "agenda locked"));
+    }
+    let mut after = plan["after"]["id"].as_i64();
+    let mut written = 0;
+    for entry in plan["songs"].as_array().cloned().unwrap_or_default() {
+        if entry["status"] != "add" {
+            continue;
+        }
+        let path = match after {
+            Some(a) => format!("/api/events/{id}/agenda/items?after_id={a}"),
+            None => format!("/api/events/{id}/agenda/items"),
+        };
+        let item = json!({
+            "type": "song",
+            "arrangementId": entry["song"]["arrangementId"],
+            "title": entry["song"]["name"],
+        });
+        match post_json(config, &path, &item).await {
+            Ok(made) => after = made["data"]["id"].as_i64().or(after),
+            // What went in stays in; the app hears how far it got.
+            Err(mut no) => {
+                no.body["written"] = json!(written);
+                return Err(no);
+            }
+        }
+        written += 1;
+    }
+    plan["written"] = json!(written);
+    Ok(plan)
+}
+
+/// A write of the app to `/api/churchtools/<parts>`: only
+/// `events/:id/agenda` (`to_agenda`), only for the owner and who leads.
+pub async fn write(
+    config: Option<ChurchTools>,
+    caller: Option<&Member>,
+    parts: &[String],
+    body: &Value,
+) -> Result<Value, Refusal> {
+    let config = config.ok_or_else(|| refuse(503, "churchtools off"))?;
+    if !caller.is_none_or(|m| m.can.leads()) {
+        return Err(refuse(403, "leaders only"));
+    }
+    match parts {
+        [events, id, agenda] if events == "events" && is_id(id) && agenda == "agenda" => {
+            to_agenda(&config, id, body).await
+        }
+        // Everything else only reads.
+        _ => Err(refuse(405, "method not allowed")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -604,5 +809,46 @@ mod tests {
             paging(&given(&[("page", "0")]), false).unwrap_err().status,
             400
         );
+    }
+
+    #[test]
+    fn agenda_plan() {
+        assert_eq!(
+            title_key("Großer Gott, wir loben Dich!"),
+            "großer gott wir loben dich"
+        );
+        let page = json!([
+            { "id": 7, "name": "Großer Gott wir loben dich", "arrangements": [
+                { "id": 70, "name": "Alt", "isDefault": false },
+                { "id": 71, "name": "Standard", "isDefault": true } ] },
+            { "id": 8, "name": "Anderes", "arrangements": [] },
+        ]);
+        let gott = match_song(&page, "Großer Gott, wir loben Dich");
+        assert_eq!(gott.as_ref().unwrap()["arrangementId"], 71);
+        assert!(match_song(&page, "Großer").is_none());
+        let agenda = json!({ "id": 1, "name": "Gottesdienst", "isLocked": false, "items": [
+            { "id": 10, "type": "header", "title": "Beginn" },
+            { "id": 11, "type": "song", "title": "Da", "song": { "songId": 9 } },
+            { "id": 12, "type": "text", "title": "Predigt" },
+        ] });
+        let da = json!({ "id": 9, "name": "Da", "arrangementId": 90 });
+        let titles: Vec<String> = [
+            "Da",
+            "Großer Gott, wir loben Dich",
+            "Unbekannt",
+            "Großer Gott, wir loben Dich",
+        ]
+        .map(String::from)
+        .to_vec();
+        let plan = plan_agenda(&agenda, &titles, &[Some(da), gott.clone(), None, gott]);
+        let status: Vec<&str> = plan["songs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["status"].as_str().unwrap())
+            .collect();
+        assert_eq!(status, ["present", "add", "missing", "present"]);
+        assert_eq!(plan["after"]["id"], 11);
+        assert_eq!(plan["agenda"]["items"], 3);
     }
 }
