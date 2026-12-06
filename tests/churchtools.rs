@@ -214,7 +214,7 @@ fn dates_services_and_songs_come_through_the_server() {
     let asked = ct.seen.lock().unwrap().last().unwrap().clone();
     assert!(
         asked.starts_with(
-            "GET /api/events?include%5B%5D=eventServices&from=2026-12-01&to=2026-12-31&limit=50 "
+            "GET /api/events?include=eventServices&from=2026-12-01&to=2026-12-31&limit=50 "
         ),
         "{asked}"
     );
