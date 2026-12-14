@@ -356,11 +356,11 @@ fn respond(status: u16, body: Option<&Value>, extra: &[(&str, String)]) -> Respo
         .expect("valid response")
 }
 
-fn send(status: u16, body: Value) -> Response<Body> {
+pub(crate) fn send(status: u16, body: Value) -> Response<Body> {
     respond(status, Some(&body), &[])
 }
 
-fn error(status: u16, message: &str) -> Response<Body> {
+pub(crate) fn error(status: u16, message: &str) -> Response<Body> {
     send(status, json!({ "error": message }))
 }
 
@@ -448,6 +448,8 @@ fn kind_of(part: Option<&str>, method: &Method) -> &'static str {
         Some("churchtools") if method == Method::GET => "read",
         Some("churchtools") => "write",
         Some("backups") => "backups",
+        Some("audio") if method == Method::GET || method == Method::HEAD => "read",
+        Some("audio") => "write",
         Some("proposals" | "messages") if method == Method::GET => "read",
         Some("proposals" | "messages") => "write",
         Some("band" | "changes") => "read",
@@ -534,6 +536,7 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
                 "pairing": s.pairing.is_some(),
                 "proposals": true,
                 "messages": true,
+                "audio": true,
                 "assistant": s.desk.config().is_some(),
                 "churchtools": s.churchtools().is_some(),
         });
@@ -546,6 +549,7 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
                 "changes",
                 "proposals",
                 "messages",
+                "audio",
                 "assistant",
                 "churchtools",
             ] {
@@ -695,6 +699,23 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
         Some("proposals") => return proposals_route(&s, req, &parts[2..], &access).await,
         Some("messages") => return messages_route(&s, req, &parts[2..], &access).await,
         Some("push") => return push_route(&s, req, &parts[2..], &access).await,
+        Some("audio") => {
+            // Whoever may change songs may add their recordings.
+            let may_upload = access
+                .member()
+                .is_none_or(|m| m.may_write("library", "audio", false));
+            let (head, body) = req.into_parts();
+            return crate::audio::route(
+                &s.root,
+                &head.method,
+                &head.headers,
+                param("ext"),
+                body,
+                &parts[2..],
+                may_upload,
+            )
+            .await;
+        }
         Some("backups") if access.member().is_some() => return read_only(),
         Some("backups") => return backups(&s, req, &parts[2..]).await,
         Some("changes") if parts.len() == 2 && method == Method::GET => {

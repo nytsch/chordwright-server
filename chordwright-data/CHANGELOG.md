@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.16.0
+
+- Audio für Playalongs: `POST /api/audio` nimmt eine Aufnahme (m4a, mp3, flac, wav, ogg, bis 512 MB) und legt sie unter ihrem Inhalts-Hash in `audio/` ab, `GET /api/audio/:id` liefert sie mit `Range` (Spieler springen damit), `?token=` geht für ein Audio-Element. Hochladen dürfen Besitzer und Musiker mit `all`/`admin`, lesen alle mit Zugang. `/api/health` sagt `audio: true`. Die Dateien gehören nicht zu den Sicherungen.
+
 ## 2.15.1
 
 - ChurchTools: Die Termine kommen wieder (`/api/churchtools/events`, `/events/:id`). ChurchTools lehnte die Abfrage mit 400 ab, weil der Server `include[]=eventServices` als Liste schickte; ChurchTools erwartet `include=eventServices`. Eine Seite hat jetzt höchstens 100 Einträge, wie ChurchTools es verlangt. Sagt ChurchTools Nein, steht der Anfang seiner Begründung im Log.
