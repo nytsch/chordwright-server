@@ -130,7 +130,7 @@ async fn upload(
         Ok(r) => r,
         Err(response) => {
             let _ = fs::remove_file(&part);
-            return response;
+            return *response;
         }
     };
     if size == 0 {
@@ -163,24 +163,25 @@ fn unique() -> u64 {
 }
 
 /// Writes the body to `part` while hashing it.
-async fn receive(part: &Path, body: &mut Incoming) -> Result<(Vec<u8>, u64), Response<Body>> {
-    let mut file = fs::File::create(part).map_err(|e| error(500, &e.to_string()))?;
+async fn receive(part: &Path, body: &mut Incoming) -> Result<(Vec<u8>, u64), Box<Response<Body>>> {
+    let mut file = fs::File::create(part).map_err(|e| Box::new(error(500, &e.to_string())))?;
     let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
     let mut size: u64 = 0;
     while let Some(frame) = body.frame().await {
-        let frame = frame.map_err(|_| error(400, "upload broke off"))?;
+        let frame = frame.map_err(|_| Box::new(error(400, "upload broke off")))?;
         let Ok(data) = frame.into_data() else {
             continue;
         };
         size += data.len() as u64;
         if size > MAX_BYTES {
-            return Err(error(413, "too large"));
+            return Err(Box::new(error(413, "too large")));
         }
         hash.update(&data);
         file.write_all(&data)
-            .map_err(|e| error(500, &e.to_string()))?;
+            .map_err(|e| Box::new(error(500, &e.to_string())))?;
     }
-    file.sync_all().map_err(|e| error(500, &e.to_string()))?;
+    file.sync_all()
+        .map_err(|e| Box::new(error(500, &e.to_string())))?;
     Ok((hash.finish().as_ref().to_vec(), size))
 }
 
