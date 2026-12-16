@@ -1,9 +1,12 @@
 # Ein Tag v<version> wird zum GitHub-Release.
 #
-# Das Add-on selbst braucht kein Release: Home Assistant baut das Image aus
-# dem Dockerfile und bietet ein Update an, sobald `version:` in config.yaml
-# auf main steigt. Das Release ist die lesbare Seite dazu — Version, Datum und
-# der passende Abschnitt aus chordwright-data/CHANGELOG.md.
+# Normalerweise setzt niemand den Tag von Hand: auto-release.yml legt ihn nach
+# dem Merge auf main an und ruft diesen Workflow auf (`tag` als Eingabe); erst
+# danach hebt es `version:` in config.yaml. Ein von Hand gepushter Tag geht
+# weiter, dann muss config.yaml schon dieselbe Version nennen.
+#
+# Release-Seite: Version, Datum und der passende Abschnitt aus
+# chordwright-data/CHANGELOG.md.
 #
 # Erst testen, dann veröffentlichen: ein Tag auf rotem Code wird kein Release.
 # Ein zweiter Lauf auf denselben Tag (Re-run) aktualisiert nur den Text.
@@ -11,13 +14,23 @@
 # Dazu die Programmdateien des Servers (binary.yml): chordwright-server-<rust-target>,
 # als .tar.gz bzw. .zip, mit SHA256SUMS. Die beiden für Linux (musl) holt das
 # Add-on-Image; deshalb erst taggen und dieses Release abwarten, dann die
-# Version in config.yaml auf main bringen (siehe chordwright-data/Dockerfile).
+# Version in config.yaml auf main bringen (siehe chordwright-data/Dockerfile) —
+# das tut auto-release.yml, wenn alles hier grün ist.
 
 name: release
 
 on:
   push:
     tags: ['v*']
+  workflow_call:
+    inputs:
+      tag:
+        description: Der Tag, schon angelegt (vX.Y.Z)
+        type: string
+        required: true
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
 
 permissions:
   contents: write
@@ -33,18 +46,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
       - name: Tag, config.yaml, Cargo.toml, package.json und compose.yaml nennen dieselbe Version
         id: version
         run: |
-          tag="${GITHUB_REF_NAME#v}"
+          tag="${TAG#v}"
           addon=$(sed -n 's/^version: *"\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' chordwright-data/config.yaml)
           pkg=$(node -p "require('./package.json').version")
           crate=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
           compose=$(sed -n 's/^ *BUILD_VERSION: *"\(.*\)".*$/\1/p' compose.yaml)
           echo "Tag $tag · config.yaml $addon · Cargo.toml $crate · package.json $pkg · compose.yaml $compose"
+          # Von auto-release.yml aus folgt config.yaml erst nach dem Release.
+          if [ "${{ inputs.tag }}" != "" ]; then addon="$tag"; fi
           for v in "$addon" "$crate" "$pkg" "$compose"; do
             if [ "$tag" != "$v" ]; then
-              echo "::error::Tag $GITHUB_REF_NAME passt nicht zu config.yaml ($addon) / Cargo.toml ($crate) / package.json ($pkg) / compose.yaml ($compose)."
+              echo "::error::Tag $TAG passt nicht zu config.yaml ($addon) / Cargo.toml ($crate) / package.json ($pkg) / compose.yaml ($compose)."
               exit 1
             fi
           done
@@ -67,14 +84,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+          if gh release view "$TAG" > /dev/null 2>&1; then
             # Auch einen Entwurf, den jemand in der Oberfläche angelegt hat: das
             # Add-on-Image lädt die Dateien von hier, und an einem Entwurf sind
             # sie für niemanden zu sehen.
-            gh release edit "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md \
-              --tag "$GITHUB_REF_NAME" --draft=false
+            gh release edit "$TAG" --title "$TAG" --notes-file notes.md \
+              --tag "$TAG" --draft=false
           else
-            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag
+            gh release create "$TAG" --title "$TAG" --notes-file notes.md --verify-tag
           fi
 
   attach:
@@ -101,7 +118,7 @@ jobs:
           done
           sha256sum *.tar.gz *.zip > SHA256SUMS
           cat SHA256SUMS
-          gh release upload "$GITHUB_REF_NAME" *.tar.gz *.zip SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
+          gh release upload "$TAG" *.tar.gz *.zip SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
 
   # Das Add-on-Image so, wie Home Assistant es baut: mit dem echten Dockerfile
   # gegen dieses Release, auf beiden Architekturen.
@@ -115,9 +132,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
       - name: Image bauen und starten
         run: |
-          docker build --build-arg BUILD_ARCH=${{ matrix.arch }} --build-arg BUILD_VERSION="${GITHUB_REF_NAME#v}" \
+          docker build --build-arg BUILD_ARCH=${{ matrix.arch }} --build-arg BUILD_VERSION="${TAG#v}" \
             --build-arg BUILD_FROM=ghcr.io/home-assistant/${{ matrix.arch }}-base:3.20 \
             -t chordwright-data chordwright-data
           .github/check-image.sh chordwright-data
