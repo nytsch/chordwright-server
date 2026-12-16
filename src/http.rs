@@ -646,6 +646,14 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
             return send(200, json!({ "now": now_ms() }))
         }
         Some("stage") => return stage(&s, req, &parts[2..]).await,
+        // The backups, under the admin path too: a cloud session whose token
+        // only reaches /api/admin/ can take and fetch them the same way.
+        Some("admin") if part(2) == Some("backups") => {
+            if access != Access::Owner || s.token.is_empty() || given != s.token {
+                return error(403, "owner only");
+            }
+            return backups(&s, req, &parts[3..]).await;
+        }
         Some("admin") if parts.len() == 3 && (method == Method::GET || method == Method::POST) => {
             // Only the owner's own token: not a musician, not a paired
             // browser, and never when the library has none.
@@ -1137,6 +1145,25 @@ async fn backups(s: &Arc<Shared>, req: Request<Incoming>, rest: &[String]) -> Re
             s.listeners.send(change_line(db, None, client.as_deref()));
         }
         return send(200, json!(restored));
+    }
+    if rest.len() == 2 && rest[1] == "zip" && method == Method::GET {
+        let id = decode_component(&rest[0]).unwrap_or_default();
+        let name = format!("chordwright-{id}.zip");
+        return match blocking(s, move |s| s.backups.archive(&id)).await {
+            Ok(Some(zip)) => Response::builder()
+                .status(200)
+                .header("content-type", "application/zip")
+                .header(
+                    "content-disposition",
+                    format!("attachment; filename=\"{name}\""),
+                )
+                .header("access-control-allow-origin", "*")
+                .header("cache-control", "no-store")
+                .body(Full::new(Bytes::from(zip)).boxed())
+                .expect("valid response"),
+            Ok(None) => error(404, "no such backup"),
+            Err(e) => fail(e),
+        };
     }
     if rest.len() == 1 && method == Method::DELETE {
         let id = decode_component(&rest[0]).unwrap_or_default();

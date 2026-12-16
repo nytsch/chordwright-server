@@ -57,6 +57,7 @@ mod stage;
 mod store;
 mod usage;
 mod util;
+mod zip;
 
 pub use proposals::{
     Author as ProposalAuthor, Change as ProposalChange, Proposal, State as ChangeState,
