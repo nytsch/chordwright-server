@@ -270,17 +270,26 @@ pub async fn request_update() -> (u16, Value) {
     let info = update().await;
     let state = job(&dir);
     if state["installed"] != true {
-        return (409, json!({ "error": "Der Updater ist auf dem VPS nicht installiert." }));
+        return (
+            409,
+            json!({ "error": "Der Updater ist auf dem VPS nicht installiert." }),
+        );
     }
     if !state["pending"].is_null() {
         return (409, json!({ "error": "Ein Update ist schon angefordert." }));
     }
     if info["newer"] != true {
-        return (409, json!({ "error": "Es gibt kein neueres Release.", "update": info }));
+        return (
+            409,
+            json!({ "error": "Es gibt kein neueres Release.", "update": info }),
+        );
     }
     let version = info["latest"].as_str().unwrap_or_default().to_string();
     if !valid_version(&version) {
-        return (502, json!({ "error": "Unlesbare Versionsnummer von GitHub." }));
+        return (
+            502,
+            json!({ "error": "Unlesbare Versionsnummer von GitHub." }),
+        );
     }
     let body = json!({ "version": version, "requestedAt": now_ms() });
     let tmp = dir.join("update-request.json.tmp");
@@ -288,7 +297,10 @@ pub async fn request_update() -> (u16, Value) {
         .and_then(|_| std::fs::rename(&tmp, dir.join("update-request.json")));
     match done {
         Ok(()) => (202, json!({ "requested": version })),
-        Err(e) => (500, json!({ "error": format!("Anforderung nicht geschrieben: {e}") })),
+        Err(e) => (
+            500,
+            json!({ "error": format!("Anforderung nicht geschrieben: {e}") }),
+        ),
     }
 }
 
@@ -306,7 +318,15 @@ mod tests {
     #[test]
     fn only_plain_versions_pass() {
         assert!(valid_version("2.18.0"));
-        for bad in ["", "2.18", "2.18.0.1", "v2.18.0", "2.18.0; rm", "../1.2.3", "1..2"] {
+        for bad in [
+            "",
+            "2.18",
+            "2.18.0.1",
+            "v2.18.0",
+            "2.18.0; rm",
+            "../1.2.3",
+            "1..2",
+        ] {
             assert!(!valid_version(bad), "{bad}");
         }
     }
