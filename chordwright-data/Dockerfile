@@ -4,9 +4,9 @@
 # herein; gebaut wird hier nichts — Rust auf einem Raspberry Pi zu übersetzen
 # dauerte länger als jedes Update.
 #
-# Deshalb erst das Release (Tag → release.yml hängt die Dateien an), dann die
-# Version in config.yaml auf main heben: sonst findet Home Assistant die Datei
-# noch nicht.
+# Deshalb erst das Release, dann die Version in config.yaml auf main heben:
+# sonst findet Home Assistant die Datei noch nicht. Beides in dieser
+# Reihenfolge erledigt .github/workflows/auto-release.yml nach dem Merge.
 #
 # Nichts von Docker Hub: Geladen wird mit Home Assistants eigenem Basis-Image
 # (ghcr.io, je Architektur aus build.yaml, BUILD_FROM), und das Image selbst ist
