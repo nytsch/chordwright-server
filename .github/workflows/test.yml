@@ -40,7 +40,7 @@ jobs:
       - name: Add-on-Image aus einem nachgestellten Release
         run: |
           set -eu
-          sudo apt-get install -y -q musl-tools > /dev/null
+          sudo apt-get update -q > /dev/null && sudo apt-get install -y -q musl-tools > /dev/null
           cargo build --release --target x86_64-unknown-linux-musl
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
           mkdir -p "mirror/v$version"
