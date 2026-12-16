@@ -367,6 +367,23 @@ DELETE /api/proposals/:id                                            → 204   (
   counts the open ones. The Home Assistant add-on's web UI lists them under
   *Vorschläge*, with a line diff per change, to accept or reject.
 
+## Audio
+
+Recordings for playalongs (the Chordwright Recorder uploads its stems here).
+A file is kept under its content hash in `audio/` next to the databases, so
+the same bytes are one file and an address never points at other bytes.
+Nothing changes or removes a file; a song points at one from a playalong cue.
+Not part of the backups.
+
+```
+POST /api/audio[?ext=m4a]   ← the file (content-type audio/…)  → { id, href, size, type } | 403 | 413 | 415
+GET  /api/audio/:id         → the file; Range → 206, HEAD works; ?token= for an audio element
+```
+
+- **Who:** the owner and musicians whose `can` is `all` or `admin` upload;
+  everyone with access reads.
+- **Types:** m4a, aac, mp3, flac, wav, ogg, opus; at most 512 MB a file.
+
 ## Messages
 
 Short messages between the band and those who lead it: a musician reports a

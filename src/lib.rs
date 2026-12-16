@@ -26,6 +26,7 @@
 //! off the list (`Hub::set_members`).
 
 mod assistant;
+mod audio;
 mod backups;
 mod certs;
 mod churchtools;
