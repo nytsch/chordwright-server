@@ -26,6 +26,13 @@
   .check:first-of-type { border-top:0; }
   .dot { width:10px; height:10px; border-radius:50%; margin-top:6px; flex:none; background:var(--mute); }
   .dot.ok { background:var(--ok); } .dot.warn { background:var(--warn); } .dot.bad { background:var(--bad); }
+  .bk { display:flex; align-items:center; gap:8px; padding:8px 0; border-top:1px solid var(--line); flex-wrap:wrap; }
+  .bk:first-of-type { border-top:0; }
+  .bk .what { flex:1; min-width:180px; }
+  .bk .what small { display:block; }
+  .tag { font-size:12px; padding:1px 8px; border-radius:10px; border:1px solid var(--line); color:var(--mute); }
+  button.quiet { min-height:34px; padding:0 12px; }
+  button.danger { color:var(--bad); }
   .bars { display:flex; align-items:flex-end; gap:2px; height:56px; }
   .bars i { flex:1; background:var(--acc); opacity:.75; border-radius:2px 2px 0 0; min-height:1px; }
   .err { color:var(--bad); }
@@ -68,7 +75,15 @@ async function call(path, method) {
   const r = await fetch("/api/admin/" + path, { method: method || "GET", headers: { authorization: "Bearer " + token } });
   if (r.status === 401 || r.status === 403) throw Object.assign(new Error("Token abgelehnt"), { auth: true });
   if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || "Fehler " + r.status); }
-  return r.json();
+  return r.status === 204 ? null : r.json();
+}
+async function download(path, name) {
+  const r = await fetch("/api/admin/" + path, { headers: { authorization: "Bearer " + token } });
+  if (!r.ok) throw new Error("Fehler " + r.status);
+  const url = URL.createObjectURL(await r.blob());
+  const a = el("a", { href: url, download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 const bytes = (n) => n == null ? "–" : n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(0) + " KB" : n < 1073741824 ? (n / 1048576).toFixed(1) + " MB" : (n / 1073741824).toFixed(2) + " GB";
 const kb = (n) => n == null ? "–" : bytes(n * 1024);
@@ -77,7 +92,39 @@ const kv = (v, label) => el("div", { class: "kv" }, el("b", { textContent: v }),
 const card = (title, ...kids) => el("div", { class: "card" }, el("h2", { textContent: title }), ...kids);
 const bars = (list) => { const max = Math.max(1, ...list); return el("div", { class: "bars" }, ...list.map((v) => { const i = el("i"); i.style.height = Math.max(2, v / max * 100) + "%"; i.title = String(v); return i; })); };
 
-function render(st, up) {
+const REASON = { auto: "automatisch", manual: "von Hand", restore: "vor Wiederherstellen" };
+const when = (iso) => iso ? new Date(iso).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" }) : "–";
+async function act(button, work) {
+  const all = document.querySelectorAll("#backups button");
+  all.forEach((b) => b.disabled = true);
+  const label = button.textContent; button.textContent = "…";
+  try { await work(); } catch (e) { alert(e.message); }
+  button.textContent = label;
+  load();
+}
+function backupsCard(bk, l) {
+  const list = el("div", { id: "backups" });
+  const make = el("button", { class: "primary", textContent: "Jetzt sichern" });
+  make.onclick = () => act(make, () => call("backups", "POST"));
+  list.append(el("div", { class: "row", style: "margin:0 0 8px;align-items:center" }, make,
+    el("small", { textContent: `Automatisch alle ${l.backupEveryHours} h, wenn sich etwas geändert hat; behalten: die letzten ${l.backupKeep}. Von Hand gesicherte bleiben, bis du sie löschst.` })));
+  if (!bk.backups.length) list.append(el("p", { textContent: "Noch keine Sicherung." }));
+  for (const b of bk.backups) {
+    const zip = el("button", { class: "quiet", textContent: "ZIP", title: "Als ZIP herunterladen" });
+    zip.onclick = () => act(zip, () => download(`backups/${encodeURIComponent(b.id)}/zip`, `chordwright-${b.id}.zip`));
+    const back = el("button", { class: "quiet", textContent: "Zurückholen", title: "Bibliothek auf diesen Stand setzen; der jetzige wird vorher gesichert" });
+    back.onclick = () => confirm(`Bibliothek auf den Stand vom ${when(b.createdAt)} zurücksetzen? Der jetzige Stand wird vorher gesichert.`) && act(back, () => call(`backups/${encodeURIComponent(b.id)}/restore`, "POST"));
+    const del = el("button", { class: "quiet danger", textContent: "Löschen" });
+    del.onclick = () => confirm(`Sicherung vom ${when(b.createdAt)} löschen?`) && act(del, () => call(`backups/${encodeURIComponent(b.id)}`, "DELETE"));
+    list.append(el("div", { class: "bk" },
+      el("div", { class: "what" }, el("b", { textContent: when(b.createdAt) }),
+        el("small", { textContent: `${b.songs} Lieder · ${b.sets} Sets · ${bytes(b.bytes)}` })),
+      el("span", { class: "tag", textContent: REASON[b.reason] || b.reason }), zip, back, del));
+  }
+  return card(`Sicherungen · ${bk.backups.length}`, list);
+}
+
+function render(st, up, bk) {
   $("title").textContent = "Chordwright-Server " + st.version;
   const body = $("body"); body.replaceChildren();
   const bad = st.security.filter((c) => c.level !== "ok").length;
@@ -85,7 +132,7 @@ function render(st, up) {
     kv(span(st.uptimeS), "läuft seit"), kv(st.library.songs + " / " + st.library.sets, "Lieder / Sets"),
     kv(bytes(st.library.dirBytes), "Daten auf der Platte"), kv(String(st.process.listeners), "offene Verbindungen"),
     kv(kb(st.process.rssKb), "Speicher des Servers"), kv(st.host.load.join(" · ") || "–", "Last (1/5/15 min)"),
-    kv(kb(st.host.memAvailableKb) + " frei", "von " + kb(st.host.memTotalKb)), kv(span(st.host.uptimeS), "Rechner läuft seit"))));
+    kv(kb(st.host.memAvailableKb) + " frei", "von " + kb(st.host.memTotalKb)), kv(span(st.host.uptimeS), "Rechner läuft seit"), kv(String(st.library.members), "Musiker-Zugänge"))));
   const job = up.job || {}, last = job.last, busy = job.pending || (last && last.state === "running");
   const upCard = el("div", {});
   if (up.error) upCard.append(el("p", { class: "err", textContent: "Update-Abfrage fehlgeschlagen: " + up.error }));
@@ -114,14 +161,13 @@ function render(st, up) {
     kv(String(u.week.requests), "Anfragen, 7 Tage"), kv(bytes(u.week.bytes), "übertragen, 7 Tage")),
     el("p", {}, el("small", { textContent: "Anfragen je Stunde, letzte 24 h" })), bars(u.hourly),
     el("p", {}, el("small", { textContent: "Anfragen je Tag, letzte 7 Tage" })), bars(u.daily)));
-  const l = st.library;
-  body.append(card("Sicherungen", el("p", { textContent: `${l.backups} Sicherung(en), letzte: ${l.lastBackup || "keine"}. Takt: alle ${l.backupEveryHours} h, behalten: ${l.backupKeep}. Musiker-Zugänge: ${l.members}.` })));
+  body.append(backupsCard(bk, st.library));
 }
 async function load() {
   $("refresh").disabled = true;
   try {
-    const [st, up] = await Promise.all([call("status"), call("update")]);
-    $("login").hidden = true; $("app").hidden = false; render(st, up);
+    const [st, up, bk] = await Promise.all([call("status"), call("update"), call("backups")]);
+    $("login").hidden = true; $("app").hidden = false; render(st, up, bk);
   } catch (e) {
     if (e.auth) { token = ""; sessionStorage.removeItem(KEY); $("app").hidden = true; $("login").hidden = false; $("loginErr").textContent = $("token").value ? "Token abgelehnt." : ""; }
     else { $("app").hidden = false; $("body").replaceChildren(el("p", { class: "err", textContent: e.message })); }

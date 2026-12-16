@@ -6,21 +6,27 @@ use std::net::TcpStream;
 use chordwright_server::{Can, Member, Options, Server};
 use serde_json::Value;
 
-fn get(port: u16, token: &str, path: &str) -> (String, String, Value) {
+fn ask(port: u16, method: &str, token: &str, path: &str) -> (String, Vec<u8>) {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
     write!(
         stream,
-        "GET {path} HTTP/1.1\r\nhost: x\r\nauthorization: Bearer {token}\r\nconnection: close\r\n\r\n"
+        "{method} {path} HTTP/1.1\r\nhost: x\r\nauthorization: Bearer {token}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
     )
     .unwrap();
-    let mut answer = String::new();
-    stream.read_to_string(&mut answer).unwrap();
-    let (_, body) = answer.split_once("\r\n\r\n").unwrap_or(("", ""));
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).unwrap();
+    let head_end = answer.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
     (
-        answer[9..12].to_string(),
-        body.to_string(),
-        serde_json::from_str(body).unwrap_or(Value::Null),
+        String::from_utf8_lossy(&answer[9..12]).into_owned(),
+        answer[head_end..].to_vec(),
     )
+}
+
+fn get(port: u16, token: &str, path: &str) -> (String, String, Value) {
+    let (status, body) = ask(port, "GET", token, path);
+    let body = String::from_utf8_lossy(&body).into_owned();
+    let json = serde_json::from_str(&body).unwrap_or(Value::Null);
+    (status, body, json)
 }
 
 #[test]
@@ -63,6 +69,27 @@ fn only_the_owner_reads_the_admin_calls() {
         get(port, "owner-token-that-is-long-enough", "/api/admin/nope").0,
         "404"
     );
+
+    // Backups through the admin path: take one, list it, fetch it as a zip.
+    const OWNER: &str = "owner-token-that-is-long-enough";
+    std::fs::create_dir_all(dir.join("library")).unwrap();
+    std::fs::write(dir.join("library/song.chordpro"), "{title: Song}\n").unwrap();
+    let (status, made) = ask(port, "POST", OWNER, "/api/admin/backups");
+    assert_eq!(status, "201");
+    let made: Value = serde_json::from_slice(&made).unwrap();
+    let id = made["id"].as_str().unwrap().to_string();
+    let (_, _, list) = get(port, OWNER, "/api/admin/backups");
+    assert_eq!(list["backups"][0]["id"], id.as_str());
+    let (status, zip) = ask(port, "GET", OWNER, &format!("/api/admin/backups/{id}/zip"));
+    assert_eq!(status, "200");
+    assert_eq!(&zip[..4], b"PK\x03\x04");
+    let name = format!("chordwright-{id}/library/song.chordpro");
+    assert!(zip.windows(name.len()).any(|w| w == name.as_bytes()));
+    assert_eq!(
+        get(port, OWNER, "/api/admin/backups/20000101-000000/zip").0,
+        "404"
+    );
+    assert_eq!(get(port, "lea-token", "/api/admin/backups").0, "403");
 
     let (status, html, _) = get(port, "", "/admin");
     assert_eq!(status, "200");

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.0
+
+- Sicherungen in der Verwaltung: Die Seite `/admin` listet alle Sicherungen und kann eine anlegen, als ZIP herunterladen, die Bibliothek darauf zurücksetzen (der jetzige Stand wird vorher gesichert) und eine löschen. Dazu `GET /api/backups/:id/zip` (ein ZIP ohne Kompression, darin der Ordner `chordwright-<id>/` so, wie er auf dem Server liegt) und alle Sicherungs-Wege auch unter `/api/admin/backups…`, nur mit dem Token des Besitzers.
+
 ## 2.18.0
 
 - Updates über die Verwaltung: `POST /api/admin/update` legt eine Anforderung für das neueste Release ab (nur Besitzer-Token, nur wenn es neuer ist und der Updater eingerichtet ist), `GET /api/admin/update` zeigt zusätzlich `job` (installiert, angefordert, Stand des letzten Laufs). Der Server selbst bekommt keinen Docker-Zugriff: auf dem VPS führt ein systemd-Pfad-Dienst (`scripts/vps-updater/`, einmal `sh scripts/vps-updater/install.sh`) ein festes Skript aus — `git pull --ff-only`, Versionsprüfung gegen `compose.yaml`, `docker compose up -d --build`. Die Seite `/admin` hat dafür den Knopf „Update einspielen“.

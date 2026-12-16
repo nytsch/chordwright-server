@@ -235,6 +235,24 @@ impl Backups {
         all
     }
 
+    /// A snapshot as one ZIP file, its folder `chordwright-<id>/` inside —
+    /// unpacked, it is the snapshot as it lies on the server. None: no such.
+    pub fn archive(&self, id: &str) -> io::Result<Option<Vec<u8>>> {
+        if !is_valid_backup_id(id) || self.read_meta(id).is_none() {
+            return Ok(None);
+        }
+        let dir = self.base.join(id);
+        let mut files = Vec::new();
+        for rel in walk(&dir) {
+            let body = std::fs::read(dir.join(&rel))?;
+            let name = rel.replace(MAIN_SEPARATOR_STR, "/");
+            files.push((format!("chordwright-{id}/{name}"), body));
+        }
+        crate::zip::stored(&files, crate::zip::dos_stamp(id))
+            .map(Some)
+            .ok_or_else(|| io::Error::other("backup too large for a zip"))
+    }
+
     /// Only auto snapshots age out; the others stay until someone deletes them.
     fn prune(&self) {
         let autos: Vec<Entry> = self
