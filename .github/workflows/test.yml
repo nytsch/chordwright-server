@@ -9,6 +9,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # config.yaml hebt nur auto-release.yml, nach dem Release — hebt ein PR
+      # sie selbst, böte Home Assistant das Update an, bevor es die Dateien gibt.
+      - name: config.yaml bleibt im PR, wie sie ist
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch -q --depth=1 origin "${{ github.base_ref }}"
+          if ! git diff --quiet FETCH_HEAD -- chordwright-data/config.yaml; then
+            if git diff FETCH_HEAD -- chordwright-data/config.yaml | grep -q '^[-+]version:'; then
+              echo "::error::Die Version in chordwright-data/config.yaml hebt auto-release.yml nach dem Merge. Im PR nur Cargo.toml, package.json, compose.yaml und CHANGELOG.md."
+              exit 1
+            fi
+          fi
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -28,9 +40,9 @@ jobs:
       - name: Add-on-Image aus einem nachgestellten Release
         run: |
           set -eu
-          sudo apt-get install -y -q musl-tools > /dev/null
+          sudo apt-get update -q > /dev/null && sudo apt-get install -y -q musl-tools > /dev/null
           cargo build --release --target x86_64-unknown-linux-musl
-          version=$(sed -n 's/^version: *"\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' chordwright-data/config.yaml)
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
           mkdir -p "mirror/v$version"
           cp target/x86_64-unknown-linux-musl/release/chordwright-server "mirror/v$version/chordwright-server-x86_64-unknown-linux-musl"
           (cd "mirror/v$version" && tar -czf chordwright-server-x86_64-unknown-linux-musl.tar.gz chordwright-server-x86_64-unknown-linux-musl && sha256sum *.tar.gz > SHA256SUMS)
