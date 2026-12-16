@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.17.0
+
+- Verwaltung über HTTPS, für einen Server ohne Home Assistant (VPS): `GET /api/admin/status` (Version, Laufzeit, Last, Speicher, Daten, Sicherungen, Leistung der letzten Tage, Sicherheitsprüfung) und `GET /api/admin/update` (neueste Version auf GitHub gegen die laufende). Nur mit dem Token des Besitzers — kein Musiker, kein gekoppelter Browser, nie ohne gesetzten Token — und nur lesend. Dazu die Seite `/admin`, die den Token fragt und diese Wege zeigt.
+
 ## 2.16.0
 
 - Audio für Playalongs: `POST /api/audio` nimmt eine Aufnahme (m4a, mp3, flac, wav, ogg, bis 512 MB) und legt sie unter ihrem Inhalts-Hash in `audio/` ab, `GET /api/audio/:id` liefert sie mit `Range` (Spieler springen damit), `?token=` geht für ein Audio-Element. Hochladen dürfen Besitzer und Musiker mit `all`/`admin`, lesen alle mit Zugang. `/api/health` sagt `audio: true`. Die Dateien gehören nicht zu den Sicherungen.

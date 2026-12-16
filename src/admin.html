@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Chordwright-Server · Verwaltung</title>
+<style>
+  :root { --bg:#f6f5f2; --card:#fff; --ink:#1d1d1f; --mute:#6b6b70; --line:#e2e0da; --acc:#c8372d; --ok:#2e7d4f; --warn:#b7791f; --bad:#c8372d; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#161617; --card:#212123; --ink:#f2f2f3; --mute:#9a9aa0; --line:#38383b; --ok:#5fc88a; --warn:#e0b15a; --bad:#ff7a70; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 16px; }
+  header { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:12px; }
+  h1 { font-size:20px; margin:0; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  button { font:inherit; min-height:36px; padding:0 14px; border-radius:18px; border:1px solid var(--line); background:var(--card); color:var(--ink); cursor:pointer; }
+  button:disabled { opacity:.5; cursor:default; }
+  button.primary { background:var(--acc); border-color:var(--acc); color:#fff; }
+  input { font:inherit; min-height:40px; padding:0 12px; border-radius:10px; border:1px solid var(--line); background:var(--card); color:var(--ink); width:100%; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px 16px; margin-bottom:12px; }
+  .card h2 { font-size:12px; letter-spacing:.06em; text-transform:uppercase; color:var(--mute); margin:0 0 10px; font-weight:600; }
+  .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap:10px; }
+  .kv b { display:block; font-size:22px; font-weight:650; }
+  .kv span { color:var(--mute); font-size:13px; }
+  .check { display:flex; gap:10px; align-items:flex-start; padding:6px 0; border-top:1px solid var(--line); }
+  .check:first-of-type { border-top:0; }
+  .dot { width:10px; height:10px; border-radius:50%; margin-top:6px; flex:none; background:var(--mute); }
+  .dot.ok { background:var(--ok); } .dot.warn { background:var(--warn); } .dot.bad { background:var(--bad); }
+  .bars { display:flex; align-items:flex-end; gap:2px; height:56px; }
+  .bars i { flex:1; background:var(--acc); opacity:.75; border-radius:2px 2px 0 0; min-height:1px; }
+  .err { color:var(--bad); }
+  #login { max-width:380px; margin:12vh auto 0; }
+  .row { display:flex; gap:8px; margin-top:10px; }
+  small { color:var(--mute); }
+</style>
+</head>
+<body>
+<main>
+  <div id="login" class="card" hidden>
+    <h2>Anmelden</h2>
+    <p>Token des Besitzers dieses Servers.</p>
+    <input id="token" type="password" autocomplete="current-password" placeholder="Token">
+    <div class="row"><button class="primary" id="go">Anmelden</button></div>
+    <p class="err" id="loginErr"></p>
+  </div>
+  <div id="app" hidden>
+    <header>
+      <h1 id="title">Chordwright-Server</h1>
+      <button id="refresh">Aktualisieren</button>
+      <button id="logout">Abmelden</button>
+    </header>
+    <div id="body"></div>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const KEY = "chordwright-admin-token";
+let token = sessionStorage.getItem(KEY) || "";
+
+function el(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) { if (k === "class") e.className = v; else e[k] = v; }
+  for (const k of kids) e.append(k);
+  return e;
+}
+async function call(path) {
+  const r = await fetch("/api/admin/" + path, { headers: { authorization: "Bearer " + token } });
+  if (r.status === 401 || r.status === 403) throw Object.assign(new Error("Token abgelehnt"), { auth: true });
+  if (!r.ok) throw new Error("Fehler " + r.status);
+  return r.json();
+}
+const bytes = (n) => n == null ? "–" : n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(0) + " KB" : n < 1073741824 ? (n / 1048576).toFixed(1) + " MB" : (n / 1073741824).toFixed(2) + " GB";
+const kb = (n) => n == null ? "–" : bytes(n * 1024);
+const span = (s) => { s = Math.floor(s || 0); const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : `${m} min`; };
+const kv = (v, label) => el("div", { class: "kv" }, el("b", { textContent: v }), el("span", { textContent: label }));
+const card = (title, ...kids) => el("div", { class: "card" }, el("h2", { textContent: title }), ...kids);
+const bars = (list) => { const max = Math.max(1, ...list); return el("div", { class: "bars" }, ...list.map((v) => { const i = el("i"); i.style.height = Math.max(2, v / max * 100) + "%"; i.title = String(v); return i; })); };
+
+function render(st, up) {
+  $("title").textContent = "Chordwright-Server " + st.version;
+  const body = $("body"); body.replaceChildren();
+  const bad = st.security.filter((c) => c.level !== "ok").length;
+  body.append(card("Zustand", el("div", { class: "grid" },
+    kv(span(st.uptimeS), "läuft seit"), kv(st.library.songs + " / " + st.library.sets, "Lieder / Sets"),
+    kv(bytes(st.library.dirBytes), "Daten auf der Platte"), kv(String(st.process.listeners), "offene Verbindungen"),
+    kv(kb(st.process.rssKb), "Speicher des Servers"), kv(st.host.load.join(" · ") || "–", "Last (1/5/15 min)"),
+    kv(kb(st.host.memAvailableKb) + " frei", "von " + kb(st.host.memTotalKb)), kv(span(st.host.uptimeS), "Rechner läuft seit"))));
+  const upCard = up.error ? el("p", { class: "err", textContent: "Update-Abfrage fehlgeschlagen: " + up.error })
+    : up.newer ? el("p", {}, "Neu: ", el("b", { textContent: up.latest }), " (installiert " + up.current + "). ", el("a", { href: up.url, target: "_blank", rel: "noopener", textContent: "Release ansehen" }), el("br"), el("small", { textContent: "Einspielen auf dem VPS: git pull, BUILD_VERSION in compose.yaml, dann docker compose -f compose.vps.yaml up -d --build." }))
+    : el("p", { textContent: "Auf dem neuesten Stand (" + up.current + ")." });
+  body.append(card("Update", upCard));
+  body.append(card(bad ? `Sicherheit · ${bad} Hinweis(e)` : "Sicherheit", ...st.security.map((c) => el("div", { class: "check" }, el("span", { class: "dot " + c.level }), el("span", { textContent: c.text })))));
+  const u = st.usage;
+  body.append(card("Leistung", el("div", { class: "grid" },
+    kv(String(u.day.requests), "Anfragen, 24 h"), kv(u.day.avgMs + " ms", "Rechenzeit je Anfrage, 24 h"),
+    kv(String(u.week.requests), "Anfragen, 7 Tage"), kv(bytes(u.week.bytes), "übertragen, 7 Tage")),
+    el("p", {}, el("small", { textContent: "Anfragen je Stunde, letzte 24 h" })), bars(u.hourly),
+    el("p", {}, el("small", { textContent: "Anfragen je Tag, letzte 7 Tage" })), bars(u.daily)));
+  const l = st.library;
+  body.append(card("Sicherungen", el("p", { textContent: `${l.backups} Sicherung(en), letzte: ${l.lastBackup || "keine"}. Takt: alle ${l.backupEveryHours} h, behalten: ${l.backupKeep}. Musiker-Zugänge: ${l.members}.` })));
+}
+async function load() {
+  $("refresh").disabled = true;
+  try {
+    const [st, up] = await Promise.all([call("status"), call("update")]);
+    $("login").hidden = true; $("app").hidden = false; render(st, up);
+  } catch (e) {
+    if (e.auth) { token = ""; sessionStorage.removeItem(KEY); $("app").hidden = true; $("login").hidden = false; $("loginErr").textContent = $("token").value ? "Token abgelehnt." : ""; }
+    else { $("app").hidden = false; $("body").replaceChildren(el("p", { class: "err", textContent: e.message })); }
+  }
+  $("refresh").disabled = false;
+}
+$("go").onclick = () => { token = $("token").value.trim(); if (token) { sessionStorage.setItem(KEY, token); load(); } };
+$("token").onkeydown = (e) => { if (e.key === "Enter") $("go").click(); };
+$("refresh").onclick = load;
+$("logout").onclick = () => { token = ""; sessionStorage.removeItem(KEY); $("token").value = ""; $("app").hidden = true; $("login").hidden = false; };
+if (token) load(); else $("login").hidden = false;
+setInterval(() => { if (token && !document.hidden) load(); }, 30000);
+</script>
+</body>
+</html>

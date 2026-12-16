@@ -40,6 +40,13 @@ once (macOS: Keychain → *Always Trust*), then connect the app to
 `https://localhost:4174`. Plain http would not do: Safari lets no https page
 talk to `http://localhost`.
 
+**A VPS with a domain** — `compose.vps.yaml` puts [Caddy](https://caddyserver.com)
+in front: a Let's Encrypt certificate for your domain, so no device has to
+install a CA. Put `CHORDWRIGHT_DOMAIN=songs.example.org` in `.env`, point the
+domain's DNS at the server, open ports 80 and 443, then
+`docker compose -f compose.vps.yaml up -d --build`. The server itself is not
+published; only Caddy reaches it. The add-on's web UI is not available there.
+
 **Home Assistant** — add this repository under *Settings → Add-ons → Add-on
 Store → ⋮ → Repositories*, then install **Chordwright Data**. Step by step, in
 German: [chordwright-data/DOCS.md](chordwright-data/DOCS.md).

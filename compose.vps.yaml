@@ -1,0 +1,80 @@
+# Der Server auf einem eigenen VPS (Hetzner o. ä.), mit Caddy davor.
+#
+# Wozu Caddy? Der Chordwright-Server selbst kann https nur mit seiner eigenen
+# kleinen CA, die jedes Gerät der Band einmal installieren müsste. Caddy holt
+# für deine Domain ein echtes Zertifikat von Let's Encrypt, erneuert es
+# selbst, und reicht die Anfragen an den Server weiter. Dann verbindet sich
+# jedes Gerät einfach mit https://songs.example.org — nichts zu installieren.
+#
+#   Internet ──https:443──▶ Caddy ──http, nur im Docker-Netz──▶ Chordwright :4174
+#
+# Der Server selbst ist von außen gar nicht erreichbar, nur über Caddy.
+#
+# Einmal:
+#   1. Beim Domain-Anbieter einen A-Eintrag (und AAAA für IPv6) für die
+#      Domain auf die IP des VPS setzen.
+#   2. Firewall: 80 und 443 offen (80 braucht Let's Encrypt), dazu SSH.
+#   3. Neben diese Datei eine .env mit
+#        CHORDWRIGHT_DOMAIN=songs.example.org
+#   4. Umzug aus Home Assistant (optional): die Songs aus share/chordwright
+#      nach ./data, die Datei token aus dem /data des Add-ons nach ./state —
+#      dann gilt der alte Token weiter.
+#
+#   docker compose -f compose.vps.yaml up -d --build
+#   docker compose -f compose.vps.yaml logs chordwright-data   → der Token
+#
+# In der App: Einstellungen → Datenquelle → https://songs.example.org und Token.
+#
+# Update auf eine neue Version: git pull, dann derselbe up-Befehl. Die Version
+# steht nur in compose.yaml (BUILD_VERSION); dieser Dienst übernimmt sie.
+services:
+  chordwright-data:
+    extends:
+      file: compose.yaml
+      service: chordwright-data
+    # Kein Port nach außen — nur Caddy erreicht den Server, im Docker-Netz.
+    ports: !reset []
+    configs:
+      - source: chordwright-options
+        target: /state/options.json
+
+  caddy:
+    image: caddy:2
+    depends_on:
+      - chordwright-data
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"   # HTTP/3
+    configs:
+      - source: caddyfile
+        target: /etc/caddy/Caddyfile
+    volumes:
+      - caddy-data:/data       # Zertifikate von Let's Encrypt — bleiben über Neustarts
+      - caddy-config:/config
+    restart: unless-stopped
+
+configs:
+  # Was unter Home Assistant die Konfiguration des Add-ons ist. ssl aus: https
+  # macht Caddy. Ohne token erzeugt der Server einen und merkt ihn in ./state.
+  chordwright-options:
+    content: |
+      {
+        "ssl": false,
+        "folder": "chordwright",
+        "backup_every_hours": 24,
+        "backup_keep": 14,
+        "push": true
+      }
+  caddyfile:
+    content: |
+      ${CHORDWRIGHT_DOMAIN:?CHORDWRIGHT_DOMAIN in .env eintragen, z. B. songs.example.org} {
+        reverse_proxy chordwright-data:4174 {
+          # Live-Änderungen (/api/events) sofort durchreichen, nicht puffern.
+          flush_interval -1
+        }
+      }
+
+volumes:
+  caddy-data:
+  caddy-config:
