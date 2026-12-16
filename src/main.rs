@@ -155,6 +155,7 @@ fn main() {
                 // der Anmeldung auf /admin mit dem Token.
                 Ok(()) if std::env::var("SUPERVISOR_TOKEN").map_or(true, |t| t.is_empty()) => {
                     chordwright_server::set_admin_panel(port, &o.token);
+                    chordwright_server::allow_admin_restart();
                     chordwright_server::say!("Web-UI: /admin/panel/ (nach Anmeldung auf /admin)");
                 }
                 Ok(()) => {}

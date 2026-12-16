@@ -9,6 +9,7 @@
 //!   GET  /api/admin/log      → { lines: [{ at, error, text }] } (?limit=, höchstens 1000; Tokens geschwärzt)
 //!   GET  /api/admin/changes  → { changes } wie /api/changes (?limit=, höchstens 500)
 //!   …    /api/admin/backups… → dieselben Wege wie /api/backups, dazu /<id>/zip
+//!   POST   /api/admin/restart → 202, dann beendet sich das Programm; Docker startet es neu
 //!   POST   /api/admin/session → Cookie für /admin/panel/ (nur wo es die Web-UI gibt)
 //!   DELETE /api/admin/session → Cookie weg
 //!   …      /admin/panel/      → die Web-UI des Add-ons (Musiker, Bibliotheken, KI,
@@ -316,6 +317,19 @@ pub async fn update_with_job() -> Value {
     let mut v = update().await;
     v["job"] = job(&state_dir());
     v
+}
+
+/// Whether `POST /api/admin/restart` may end this process: only the program
+/// in a container that brings it back (`restart: unless-stopped` on a VPS) —
+/// never the desktop app, which runs the server inside its own process.
+static RESTARTABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn allow_restart() {
+    RESTARTABLE.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn restartable() -> bool {
+    RESTARTABLE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// The add-on's web UI (panel.rs) where there is no Home Assistant in front

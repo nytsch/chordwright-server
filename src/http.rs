@@ -716,6 +716,20 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
                 return error(403, "owner only");
             }
             return match part(2) {
+                Some("restart") if method == Method::POST => {
+                    if !crate::admin::restartable() {
+                        return error(
+                            409,
+                            "Neustart geht hier nicht (nur im Container auf dem VPS).",
+                        );
+                    }
+                    crate::say!("Neustart über die Verwaltung");
+                    tokio::spawn(async {
+                        tokio::time::sleep(Duration::from_millis(500)).await;
+                        std::process::exit(0);
+                    });
+                    send(202, json!({ "restarting": true }))
+                }
                 Some("update") if method == Method::POST => {
                     let (code, body) = crate::admin::request_update().await;
                     send(code, body)
@@ -727,6 +741,7 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
                         || s.ca_der.is_some();
                     let mut st = crate::admin::status(&s, https, s.started);
                     st["panel"] = json!(crate::admin::panel_for(&given).is_some());
+                    st["restartable"] = json!(crate::admin::restartable());
                     send(200, st)
                 }
                 Some("update") => send(200, crate::admin::update_with_job().await),

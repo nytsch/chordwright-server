@@ -104,6 +104,12 @@ fn only_the_owner_reads_the_admin_calls() {
     assert_eq!(status, "200");
     assert!(changes["changes"].is_array());
     assert_eq!(get(port, "lea-token", "/api/admin/log").0, "403");
+    // The library inside a test (or the desktop app) never ends its process.
+    assert_eq!(ask(port, "POST", OWNER, "/api/admin/restart").0, "409");
+    assert_eq!(
+        ask(port, "POST", "lea-token", "/api/admin/restart").0,
+        "403"
+    );
 
     let (status, html, _) = get(port, "", "/admin");
     assert_eq!(status, "200");

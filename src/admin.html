@@ -219,6 +219,17 @@ function render(st, up, bk, log, ch) {
     body.append(card("Band und Bibliotheken", el("div", { class: "row", style: "margin:0;align-items:center" }, open,
       el("small", { textContent: "Musiker-Zugänge, QR-Codes zum Verbinden, weitere Bibliotheken, KI-Schlüssel und ChurchTools — die Web-UI des Add-ons." }))));
   }
+  if (st.restartable) {
+    const again = el("button", { textContent: "Server neu starten" });
+    again.onclick = async () => {
+      if (!confirm("Server neu starten? Er ist ein paar Sekunden nicht erreichbar.")) return;
+      again.disabled = true; again.textContent = "Startet neu …";
+      try { await call("restart", "POST"); } catch (e) { alert(e.message); }
+      setTimeout(load, 6000);
+    };
+    body.append(card("Neustart", el("div", { class: "row", style: "margin:0;align-items:center" }, again,
+      el("small", { textContent: "Beendet das Programm; Docker startet es sofort wieder. Verbundene Geräte verbinden sich von selbst neu." }))));
+  }
   body.append(backupsCard(bk, st.library));
   body.append(logCard(log, ch));
 }
