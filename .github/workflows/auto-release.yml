@@ -1,0 +1,120 @@
+# Release ohne Tag von Hand: nach jedem Push auf main.
+#
+# Nennt Cargo.toml eine Version, zu der es noch keinen Tag gibt, legt dieser
+# Workflow den Tag vX.Y.Z auf genau diesen Commit, baut und veröffentlicht das
+# Release (release.yml) und hebt erst danach `version:` in
+# chordwright-data/config.yaml auf main — mit einem eigenen kleinen Commit.
+# Home Assistant bietet das Update also erst an, wenn die Programmdateien am
+# Release hängen, die das Add-on-Image lädt.
+#
+# Ein PR hebt deshalb nur Cargo.toml (samt Cargo.lock), package.json,
+# compose.yaml (BUILD_VERSION) und schreibt den Abschnitt in
+# chordwright-data/CHANGELOG.md — config.yaml bleibt, wie sie ist (test.yml
+# prüft das). Squash oder normaler Merge, beides geht.
+#
+# Bricht etwas ab, startet „Run workflow“ (workflow_dispatch) auf main ihn
+# neu: ein vorhandener Tag wird nicht neu gesetzt, ein fehlendes Release
+# nachgebaut, und config.yaml nur gehoben, wenn das Release vollständig ist.
+
+name: auto-release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auto-release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      release: ${{ steps.plan.outputs.release }}
+      addon: ${{ steps.plan.outputs.addon }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          crate=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          addon=$(sed -n 's/^version: *"\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' chordwright-data/config.yaml)
+          tag="v$crate"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [ "$addon" = "$crate" ]; then
+            echo "config.yaml nennt schon $crate — nichts zu tun."
+            echo "release=false" >> "$GITHUB_OUTPUT"; echo "addon=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "addon=true" >> "$GITHUB_OUTPUT"
+          if gh release view "$tag" --json assets --jq '.assets[].name' 2>/dev/null | grep -qx SHA256SUMS; then
+            echo "Release $tag ist schon vollständig."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Neue Version $crate (config.yaml: $addon) — Release $tag wird gebaut."
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  tag:
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Tag anlegen (wenn er fehlt)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          set -eu
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" > /dev/null 2>&1; then
+            echo "Tag $TAG gibt es schon."
+          else
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" > /dev/null
+            echo "Tag $TAG auf $GITHUB_SHA gesetzt."
+          fi
+
+  # Ein Tag, den GITHUB_TOKEN anlegt, startet keinen Workflow — deshalb hier
+  # direkt aufgerufen.
+  release:
+    needs: [plan, tag]
+    if: needs.plan.outputs.release == 'true'
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.plan.outputs.tag }}
+
+  addon:
+    needs: [plan, release]
+    if: >-
+      always() && needs.plan.outputs.addon == 'true' &&
+      (needs.release.result == 'success' || needs.release.result == 'skipped')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: config.yaml auf die neue Version heben
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          set -eu
+          gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qx SHA256SUMS \
+            || { echo "::error::Release $TAG ist nicht vollständig."; exit 1; }
+          version="${TAG#v}"
+          sed -i "s/^version: .*/version: \"$version\"/" chordwright-data/config.yaml
+          git diff --quiet && { echo "config.yaml nennt schon $version."; exit 0; }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Add-on $version (Release $TAG ist da)"
+          for i in 1 2 3; do
+            git push origin HEAD:main && exit 0
+            git pull --rebase origin main
+          done
+          exit 1
