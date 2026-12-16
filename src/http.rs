@@ -157,6 +157,8 @@ pub fn stage_line(snapshot: &Value) -> String {
 }
 
 pub struct Shared {
+    /// When this library was opened, ms since the epoch.
+    pub started: i64,
     pub root: PathBuf,
     pub token: String,
     pub backup_every: f64,
@@ -452,7 +454,7 @@ fn kind_of(part: Option<&str>, method: &Method) -> &'static str {
         Some("audio") => "write",
         Some("proposals" | "messages") if method == Method::GET => "read",
         Some("proposals" | "messages") => "write",
-        Some("band" | "changes") => "read",
+        Some("band" | "changes" | "admin") => "read",
         _ if method == Method::GET || method == Method::HEAD => "read",
         _ => "write",
     }
@@ -500,6 +502,17 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
             )
             .header("cache-control", "no-store")
             .body(Full::new(Bytes::from(der.clone())).boxed())
+            .expect("valid response");
+    }
+    if !s.stage_only && method == Method::GET && path == "/admin" {
+        return Response::builder()
+            .status(200)
+            .header("content-type", "text/html; charset=utf-8")
+            .header("cache-control", "no-store")
+            .header("x-frame-options", "DENY")
+            .header("referrer-policy", "no-referrer")
+            .header("content-security-policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'")
+            .body(Full::new(Bytes::from(crate::admin::PAGE)).boxed())
             .expect("valid response");
     }
     if part(0) != Some("api") {
@@ -633,6 +646,22 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
             return send(200, json!({ "now": now_ms() }))
         }
         Some("stage") => return stage(&s, req, &parts[2..]).await,
+        Some("admin") if parts.len() == 3 && method == Method::GET => {
+            // Only the owner's own token: not a musician, not a paired
+            // browser, and never when the library has none.
+            if access != Access::Owner || s.token.is_empty() || given != s.token {
+                return error(403, "owner only");
+            }
+            return match part(2) {
+                Some("status") => {
+                    let https = header(req.headers(), "x-forwarded-proto").as_deref() == Some("https")
+                        || s.ca_der.is_some();
+                    send(200, crate::admin::status(&s, https, s.started))
+                }
+                Some("update") => send(200, crate::admin::update().await),
+                _ => error(404, "unknown admin call"),
+            };
+        }
         Some("band") if parts.len() == 2 && method == Method::GET => {
             let roles: Vec<Value> = ROLES
                 .iter()

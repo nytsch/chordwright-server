@@ -25,6 +25,7 @@
 //! songs. A musician's access ends when its time is up or when they are taken
 //! off the list (`Hub::set_members`).
 
+mod admin;
 mod assistant;
 mod audio;
 mod backups;
@@ -1256,6 +1257,7 @@ fn library_state(
     let listeners = Arc::new(Listeners::default());
     let stage_listeners = listeners.clone();
     Ok(Arc::new(Shared {
+        started: util::now_ms(),
         token,
         backup_every,
         backup_keep,
