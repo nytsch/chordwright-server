@@ -231,7 +231,7 @@ async fn sign_up(s: &Arc<Shared>, relay: String) -> Option<String> {
         Ok((200, reply)) => {
             let (Some(id), Some(secret)) = (reply["serverId"].as_str(), reply["secret"].as_str())
             else {
-                eprintln!("push: the relay answered without an account");
+                crate::shout!("push: the relay answered without an account");
                 return None;
             };
             let account = Account {
@@ -249,17 +249,17 @@ async fn sign_up(s: &Arc<Shared>, relay: String) -> Option<String> {
                         .map_err(|e| e.to_string())
                 });
             if let Err(e) = saved {
-                eprintln!("push: {e}");
+                crate::shout!("push: {e}");
                 return None;
             }
             Some(account.server_id)
         }
         Ok((status, _)) => {
-            eprintln!("push: the relay refused to sign us up ({status})");
+            crate::shout!("push: the relay refused to sign us up ({status})");
             None
         }
         Err(e) => {
-            eprintln!("push: {e}");
+            crate::shout!("push: {e}");
             None
         }
     }
@@ -679,11 +679,11 @@ async fn deliver(s: &Arc<Shared>, notes: Vec<Note>) {
     let results = match sent {
         Ok((200, reply)) => reply["results"].as_array().cloned().unwrap_or_default(),
         Ok((status, _)) => {
-            eprintln!("push: the relay answered {status}");
+            crate::shout!("push: the relay answered {status}");
             return;
         }
         Err(e) => {
-            eprintln!("push: {e}");
+            crate::shout!("push: {e}");
             return;
         }
     };

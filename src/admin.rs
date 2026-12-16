@@ -6,6 +6,9 @@
 //!
 //!   GET  /api/admin/status   → { version, uptime, host, process, library, usage, security, … }
 //!   GET  /api/admin/update   → { current, latest, newer, url } (fragt GitHub)
+//!   GET  /api/admin/log      → { lines: [{ at, error, text }] } (?limit=, höchstens 1000; Tokens geschwärzt)
+//!   GET  /api/admin/changes  → { changes } wie /api/changes (?limit=, höchstens 500)
+//!   …    /api/admin/backups… → dieselben Wege wie /api/backups, dazu /<id>/zip
 //!   GET  /admin              → die Seite (ohne Token; sie fragt ihn und ruft die Wege oben)
 //!
 //!   POST /api/admin/update   → legt eine Update-Anforderung ab (nur das neueste Release)

@@ -367,7 +367,7 @@ impl Usage {
         let written = std::fs::create_dir_all(&self.dir)
             .and_then(|_| write_atomic(&self.dir.join(FILE), text.as_bytes()));
         if let Err(err) = written {
-            eprintln!("Could not write the usage figures: {err}");
+            crate::shout!("Could not write the usage figures: {err}");
         }
     }
 }

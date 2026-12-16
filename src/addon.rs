@@ -317,21 +317,21 @@ pub fn options() -> Result<Addon, String> {
     reachable.extend(hostnames);
     let addresses = order_addresses(&reachable);
     let rule = "-".repeat(60);
-    println!("{rule}");
-    println!("Chordwright Data");
+    chordwright_server::say!("{rule}");
+    chordwright_server::say!("Chordwright Data");
     let samba = if in_home_assistant {
         format!("  (per Samba: share/{folder})")
     } else {
         String::new()
     };
-    println!("  Ordner   {}{samba}", dir.display());
+    chordwright_server::say!("  Ordner   {}{samba}", dir.display());
     if addresses.is_empty() {
-        println!("  Adresse  {scheme}://<deine-Home-Assistant-Adresse>:{outside}");
+        chordwright_server::say!("  Adresse  {scheme}://<deine-Home-Assistant-Adresse>:{outside}");
     }
     for a in &addresses {
-        println!("  Adresse  {}", address_url(scheme, a, &outside));
+        chordwright_server::say!("  Adresse  {}", address_url(scheme, a, &outside));
     }
-    println!(
+    chordwright_server::say!(
         "  Token    {token}{}",
         if generated {
             "   (automatisch erzeugt)"
@@ -340,7 +340,9 @@ pub fn options() -> Result<Addon, String> {
         }
     );
     if let Some(own) = own {
-        println!("  Zertifikat: von der eigenen Chordwright-CA — einmal pro Gerät installieren:");
+        chordwright_server::say!(
+            "  Zertifikat: von der eigenen Chordwright-CA — einmal pro Gerät installieren:"
+        );
         let ca_file = if in_home_assistant {
             format!("per Samba: share/{folder}/chordwright-ca.crt")
         } else {
@@ -350,8 +352,8 @@ pub fn options() -> Result<Addon, String> {
             Some(a) => address_url(scheme, a, &outside),
             None => format!("{scheme}://<Adresse>:{outside}"),
         };
-        println!("    {first}/ca.crt   ({ca_file})");
-        println!(
+        chordwright_server::say!("    {first}/ca.crt   ({ca_file})");
+        chordwright_server::say!(
             "  Gilt für: {}",
             own.names
                 .iter()
@@ -362,21 +364,27 @@ pub fn options() -> Result<Addon, String> {
         );
     }
     if tls.is_none() {
-        println!("  Ohne ssl erreicht die App auf einer https-Seite den Server nicht.");
+        chordwright_server::say!(
+            "  Ohne ssl erreicht die App auf einer https-Seite den Server nicht."
+        );
     }
     if tunnel {
-        println!("  Tunnel   http://<Adresse>:{TUNNEL_PORT}   (ohne https, nur für den Tunnel)");
+        chordwright_server::say!(
+            "  Tunnel   http://<Adresse>:{TUNNEL_PORT}   (ohne https, nur für den Tunnel)"
+        );
     }
     if let Some(url) = &public {
-        println!("  Von draußen  {url}");
+        chordwright_server::say!("  Von draußen  {url}");
     }
-    println!("In der App: Einstellungen → Datenquelle → Adresse (ohne /api) und Token eintragen.");
+    chordwright_server::say!(
+        "In der App: Einstellungen → Datenquelle → Adresse (ohne /api) und Token eintragen."
+    );
     if in_home_assistant {
-        println!(
+        chordwright_server::say!(
             "Oder per QR-Code: oben beim Add-on „Web-UI öffnen“. Dort auch weitere Bibliotheken."
         );
     }
-    println!("{rule}");
+    chordwright_server::say!("{rule}");
 
     // Die Web-UI mit dem QR-Code. Unter Home Assistant immer; sonst (Tests) nur,
     // wenn jemand einen Port dafür nennt. Wie ingress_port in config.yaml.

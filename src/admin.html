@@ -13,7 +13,7 @@
   main { max-width: 860px; margin: 0 auto; padding: 16px; }
   header { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:12px; }
   h1 { font-size:20px; margin:0; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  button { font:inherit; min-height:36px; padding:0 14px; border-radius:18px; border:1px solid var(--line); background:var(--card); color:var(--ink); cursor:pointer; }
+  button { white-space:nowrap; font:inherit; min-height:36px; padding:0 14px; border-radius:18px; border:1px solid var(--line); background:var(--card); color:var(--ink); cursor:pointer; }
   button:disabled { opacity:.5; cursor:default; }
   button.primary { background:var(--acc); border-color:var(--acc); color:#fff; }
   input { font:inherit; min-height:40px; padding:0 12px; border-radius:10px; border:1px solid var(--line); background:var(--card); color:var(--ink); width:100%; }
@@ -33,6 +33,16 @@
   .tag { font-size:12px; padding:1px 8px; border-radius:10px; border:1px solid var(--line); color:var(--mute); }
   button.quiet { min-height:34px; padding:0 12px; }
   button.danger { color:var(--bad); }
+  .tabs { display:flex; gap:6px; margin-bottom:8px; }
+  .tabs button.on { background:var(--ink); color:var(--card); border-color:var(--ink); }
+  .log { font:12px/1.5 ui-monospace, Menlo, Consolas, monospace; max-height:360px; overflow:auto; background:var(--bg); border-radius:8px; padding:8px 10px; }
+  .log div { white-space:pre-wrap; word-break:break-word; }
+  .log .e { color:var(--bad); }
+  .log time { color:var(--mute); margin-right:8px; }
+  .ch { padding:6px 0; border-top:1px solid var(--line); display:flex; gap:10px; }
+  .ch:first-child { border-top:0; }
+  .ch time { color:var(--mute); flex:none; width:118px; font-size:13px; }
+  .ch .what { min-width:0; overflow:hidden; text-overflow:ellipsis; }
   .bars { display:flex; align-items:flex-end; gap:2px; height:56px; }
   .bars i { flex:1; background:var(--acc); opacity:.75; border-radius:2px 2px 0 0; min-height:1px; }
   .err { color:var(--bad); }
@@ -124,7 +134,49 @@ function backupsCard(bk, l) {
   return card(`Sicherungen · ${bk.backups.length}`, list);
 }
 
-function render(st, up, bk) {
+let logTab = "changes";
+const ACTION = { write: "änderte", remove: "löschte", file: "Datei von Hand:", restore: "holte zurück:" };
+function detailText(d) {
+  const at = (x) => x.in ? ` (${x.in})` : "";
+  switch (d.kind) {
+    case "created": return "neu";
+    case "added": return `+ ${d.text}${at(d)}`;
+    case "removed": return `− ${d.text}${at(d)}`;
+    case "renamed": return `${d.from} → ${d.to}${at(d)}`;
+    case "field": return `${d.name || "Wert"}${d.from != null || d.to != null ? `: ${d.from ?? "–"} → ${d.to ?? "–"}` : ""}${at(d)}`;
+    case "order": return `Reihenfolge${d.name ? " " + d.name : ""}${at(d)}`;
+    case "lines": return `${d.count} Zeile(n)`;
+    default: return "";
+  }
+}
+function logCard(log, ch) {
+  const box = el("div");
+  const show = () => {
+    box.replaceChildren();
+    if (logTab === "log") {
+      const out = el("div", { class: "log" });
+      if (!log.lines.length) out.append(el("div", { textContent: "Noch nichts im Log seit dem Start." }));
+      for (const l of log.lines) out.append(el("div", { class: l.error ? "e" : "" }, el("time", { textContent: new Date(l.at).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "medium" }) }), l.text));
+      box.append(out);
+      out.scrollTop = out.scrollHeight;
+    } else {
+      if (!ch.changes.length) box.append(el("p", { textContent: "Noch keine Änderungen." }));
+      for (const c of ch.changes) {
+        const details = (c.detail || []).map(detailText).filter(Boolean).join(" · ");
+        box.append(el("div", { class: "ch" }, el("time", { textContent: when(c.at) }),
+          el("div", { class: "what", title: `${c.db}/${c.key}` }, el("b", { textContent: c.by || "jemand" }), ` ${ACTION[c.action] || c.action} `, el("span", { textContent: c.key }),
+            details ? el("small", { textContent: " · " + details }) : "")));
+      }
+    }
+    for (const b of tabs.children) b.classList.toggle("on", b.dataset.tab === logTab);
+  };
+  const tab = (id, label) => { const b = el("button", { class: "quiet", textContent: label }); b.dataset.tab = id; b.onclick = () => { logTab = id; show(); }; return b; };
+  const tabs = el("div", { class: "tabs" }, tab("changes", "Änderungen"), tab("log", "Server-Log"));
+  show();
+  return card("Protokoll", tabs, box);
+}
+
+function render(st, up, bk, log, ch) {
   $("title").textContent = "Chordwright-Server " + st.version;
   const body = $("body"); body.replaceChildren();
   const bad = st.security.filter((c) => c.level !== "ok").length;
@@ -162,12 +214,15 @@ function render(st, up, bk) {
     el("p", {}, el("small", { textContent: "Anfragen je Stunde, letzte 24 h" })), bars(u.hourly),
     el("p", {}, el("small", { textContent: "Anfragen je Tag, letzte 7 Tage" })), bars(u.daily)));
   body.append(backupsCard(bk, st.library));
+  body.append(logCard(log, ch));
 }
 async function load() {
   $("refresh").disabled = true;
   try {
-    const [st, up, bk] = await Promise.all([call("status"), call("update"), call("backups")]);
-    $("login").hidden = true; $("app").hidden = false; render(st, up, bk);
+    const [st, up, bk, log, ch] = await Promise.all([call("status"), call("update"), call("backups"), call("log"), call("changes")]);
+    const scroll = window.scrollY;
+    $("login").hidden = true; $("app").hidden = false; render(st, up, bk, log, ch);
+    window.scrollTo(0, scroll);
   } catch (e) {
     if (e.auth) { token = ""; sessionStorage.removeItem(KEY); $("app").hidden = true; $("login").hidden = false; $("loginErr").textContent = $("token").value ? "Token abgelehnt." : ""; }
     else { $("app").hidden = false; $("body").replaceChildren(el("p", { class: "err", textContent: e.message })); }
