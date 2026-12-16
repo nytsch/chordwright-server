@@ -40,7 +40,7 @@ jobs:
         with:
           targets: ${{ matrix.target }}
       - if: contains(matrix.target, 'musl')
-        run: sudo apt-get install -y -q musl-tools
+        run: sudo apt-get update -q && sudo apt-get install -y -q musl-tools
       - run: cargo build --release --locked --target ${{ matrix.target }}
       - name: Tests gegen die Programmdatei
         shell: bash
