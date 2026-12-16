@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.18.0
+
+- Updates über die Verwaltung: `POST /api/admin/update` legt eine Anforderung für das neueste Release ab (nur Besitzer-Token, nur wenn es neuer ist und der Updater eingerichtet ist), `GET /api/admin/update` zeigt zusätzlich `job` (installiert, angefordert, Stand des letzten Laufs). Der Server selbst bekommt keinen Docker-Zugriff: auf dem VPS führt ein systemd-Pfad-Dienst (`scripts/vps-updater/`, einmal `sh scripts/vps-updater/install.sh`) ein festes Skript aus — `git pull --ff-only`, Versionsprüfung gegen `compose.yaml`, `docker compose up -d --build`. Die Seite `/admin` hat dafür den Knopf „Update einspielen“.
+
 ## 2.17.0
 
 - Verwaltung über HTTPS, für einen Server ohne Home Assistant (VPS): `GET /api/admin/status` (Version, Laufzeit, Last, Speicher, Daten, Sicherungen, Leistung der letzten Tage, Sicherheitsprüfung) und `GET /api/admin/update` (neueste Version auf GitHub gegen die laufende). Nur mit dem Token des Besitzers — kein Musiker, kein gekoppelter Browser, nie ohne gesetzten Token — und nur lesend. Dazu die Seite `/admin`, die den Token fragt und diese Wege zeigt.
