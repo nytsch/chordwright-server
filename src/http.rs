@@ -646,20 +646,25 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
             return send(200, json!({ "now": now_ms() }))
         }
         Some("stage") => return stage(&s, req, &parts[2..]).await,
-        Some("admin") if parts.len() == 3 && method == Method::GET => {
+        Some("admin") if parts.len() == 3 && (method == Method::GET || method == Method::POST) => {
             // Only the owner's own token: not a musician, not a paired
             // browser, and never when the library has none.
             if access != Access::Owner || s.token.is_empty() || given != s.token {
                 return error(403, "owner only");
             }
             return match part(2) {
+                Some("update") if method == Method::POST => {
+                    let (code, body) = crate::admin::request_update().await;
+                    send(code, body)
+                }
+                _ if method == Method::POST => error(404, "unknown admin call"),
                 Some("status") => {
                     let https = header(req.headers(), "x-forwarded-proto").as_deref()
                         == Some("https")
                         || s.ca_der.is_some();
                     send(200, crate::admin::status(&s, https, s.started))
                 }
-                Some("update") => send(200, crate::admin::update().await),
+                Some("update") => send(200, crate::admin::update_with_job().await),
                 _ => error(404, "unknown admin call"),
             };
         }

@@ -8,10 +8,15 @@
 //!   GET  /api/admin/update   → { current, latest, newer, url } (fragt GitHub)
 //!   GET  /admin              → die Seite (ohne Token; sie fragt ihn und ruft die Wege oben)
 //!
+//!   POST /api/admin/update   → legt eine Update-Anforderung ab (nur das neueste Release)
+//!
 //! Nur mit dem Token des Besitzers: kein Musiker, kein gekoppelter Browser,
-//! und nie ohne gesetzten Token. Gelesen wird nur; geändert wird hier nichts
-//! (Sicherungen laufen weiter über /api/backups, Updates auf dem VPS über
-//! `docker compose`).
+//! und nie ohne gesetzten Token. Gelesen wird nur — bis auf das Update: der
+//! Server tut es nicht selbst (kein Docker-Zugriff im Container), er legt nur
+//! `update-request.json` in sein State-Verzeichnis. Ein Dienst auf dem VPS
+//! (`scripts/vps-updater/`, systemd-Pfad-Einheit) führt dann ein festes Skript
+//! aus und schreibt `update-status.json` zurück. Sicherungen laufen weiter über
+//! /api/backups.
 
 use std::path::Path;
 use std::time::Duration;
@@ -230,9 +235,101 @@ pub async fn update() -> Value {
     }
 }
 
+fn state_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from(std::env::var("ADDON_DATA_DIR").unwrap_or_else(|_| "/data".into()))
+}
+
+/// A version as the updater accepts it: three numbers, nothing else.
+pub fn valid_version(v: &str) -> bool {
+    let parts: Vec<&str> = v.split('.').collect();
+    parts.len() == 3
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.len() <= 5 && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// What the updater on the VPS reports: whether it is installed, and the
+/// state of the last job (`requested`, `running`, `done`, `failed`).
+pub fn job(dir: &Path) -> Value {
+    let read = |name: &str| {
+        std::fs::read_to_string(dir.join(name))
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+    };
+    json!({
+        "installed": dir.join("updater.json").exists(),
+        "pending": read("update-request.json"),
+        "last": read("update-status.json"),
+    })
+}
+
+/// Ask the updater for the newest release. Only that one, only when it is
+/// newer, only when the updater is installed and idle.
+pub async fn request_update() -> (u16, Value) {
+    let dir = state_dir();
+    let info = update().await;
+    let state = job(&dir);
+    if state["installed"] != true {
+        return (
+            409,
+            json!({ "error": "Der Updater ist auf dem VPS nicht installiert." }),
+        );
+    }
+    if !state["pending"].is_null() {
+        return (409, json!({ "error": "Ein Update ist schon angefordert." }));
+    }
+    if info["newer"] != true {
+        return (
+            409,
+            json!({ "error": "Es gibt kein neueres Release.", "update": info }),
+        );
+    }
+    let version = info["latest"].as_str().unwrap_or_default().to_string();
+    if !valid_version(&version) {
+        return (
+            502,
+            json!({ "error": "Unlesbare Versionsnummer von GitHub." }),
+        );
+    }
+    let body = json!({ "version": version, "requestedAt": now_ms() });
+    let tmp = dir.join("update-request.json.tmp");
+    let done = std::fs::write(&tmp, body.to_string())
+        .and_then(|_| std::fs::rename(&tmp, dir.join("update-request.json")));
+    match done {
+        Ok(()) => (202, json!({ "requested": version })),
+        Err(e) => (
+            500,
+            json!({ "error": format!("Anforderung nicht geschrieben: {e}") }),
+        ),
+    }
+}
+
+/// `update()` plus the job state, for the page and for cloud sessions.
+pub async fn update_with_job() -> Value {
+    let mut v = update().await;
+    v["job"] = job(&state_dir());
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_plain_versions_pass() {
+        assert!(valid_version("2.18.0"));
+        for bad in [
+            "",
+            "2.18",
+            "2.18.0.1",
+            "v2.18.0",
+            "2.18.0; rm",
+            "../1.2.3",
+            "1..2",
+        ] {
+            assert!(!valid_version(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn versions_compare_by_number() {

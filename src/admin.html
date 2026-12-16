@@ -55,6 +55,7 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const KEY = "chordwright-admin-token";
+let waiting = false, timer = 0;
 let token = sessionStorage.getItem(KEY) || "";
 
 function el(tag, props, ...kids) {
@@ -63,10 +64,10 @@ function el(tag, props, ...kids) {
   for (const k of kids) e.append(k);
   return e;
 }
-async function call(path) {
-  const r = await fetch("/api/admin/" + path, { headers: { authorization: "Bearer " + token } });
+async function call(path, method) {
+  const r = await fetch("/api/admin/" + path, { method: method || "GET", headers: { authorization: "Bearer " + token } });
   if (r.status === 401 || r.status === 403) throw Object.assign(new Error("Token abgelehnt"), { auth: true });
-  if (!r.ok) throw new Error("Fehler " + r.status);
+  if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || "Fehler " + r.status); }
   return r.json();
 }
 const bytes = (n) => n == null ? "–" : n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(0) + " KB" : n < 1073741824 ? (n / 1048576).toFixed(1) + " MB" : (n / 1073741824).toFixed(2) + " GB";
@@ -85,10 +86,27 @@ function render(st, up) {
     kv(bytes(st.library.dirBytes), "Daten auf der Platte"), kv(String(st.process.listeners), "offene Verbindungen"),
     kv(kb(st.process.rssKb), "Speicher des Servers"), kv(st.host.load.join(" · ") || "–", "Last (1/5/15 min)"),
     kv(kb(st.host.memAvailableKb) + " frei", "von " + kb(st.host.memTotalKb)), kv(span(st.host.uptimeS), "Rechner läuft seit"))));
-  const upCard = up.error ? el("p", { class: "err", textContent: "Update-Abfrage fehlgeschlagen: " + up.error })
-    : up.newer ? el("p", {}, "Neu: ", el("b", { textContent: up.latest }), " (installiert " + up.current + "). ", el("a", { href: up.url, target: "_blank", rel: "noopener", textContent: "Release ansehen" }), el("br"), el("small", { textContent: "Einspielen auf dem VPS: git pull, BUILD_VERSION in compose.yaml, dann docker compose -f compose.vps.yaml up -d --build." }))
-    : el("p", { textContent: "Auf dem neuesten Stand (" + up.current + ")." });
+  const job = up.job || {}, last = job.last, busy = job.pending || (last && last.state === "running");
+  const upCard = el("div", {});
+  if (up.error) upCard.append(el("p", { class: "err", textContent: "Update-Abfrage fehlgeschlagen: " + up.error }));
+  else if (up.newer) {
+    upCard.append(el("p", {}, "Neu: ", el("b", { textContent: up.latest }), " (installiert " + up.current + "). ", el("a", { href: up.url, target: "_blank", rel: "noopener", textContent: "Release ansehen" })));
+    if (!job.installed) upCard.append(el("small", { textContent: "Updater auf dem VPS nicht eingerichtet: sh scripts/vps-updater/install.sh" }));
+    else {
+      const b = el("button", { class: "primary", textContent: busy ? "Läuft …" : "Update einspielen", disabled: !!busy });
+      b.onclick = async () => {
+        if (!confirm("Server auf " + up.latest + " aktualisieren? Er ist kurz nicht erreichbar.")) return;
+        b.disabled = true;
+        try { await call("update", "POST"); } catch (e) { alert(e.message); }
+        load();
+      };
+      upCard.append(b);
+    }
+  } else upCard.append(el("p", { textContent: "Auf dem neuesten Stand (" + up.current + ")." }));
+  if (last) upCard.append(el("p", {}, el("small", { textContent: `Letztes Update: ${last.state} · ${last.version} · ${last.message} · ${new Date(last.at).toLocaleString("de-DE")}` })));
+  if (last && last.state === "failed" && last.log) upCard.append(el("pre", { textContent: last.log, style: "white-space:pre-wrap;font-size:12px;overflow:auto;max-height:200px" }));
   body.append(card("Update", upCard));
+  waiting = !!busy;
   body.append(card(bad ? `Sicherheit · ${bad} Hinweis(e)` : "Sicherheit", ...st.security.map((c) => el("div", { class: "check" }, el("span", { class: "dot " + c.level }), el("span", { textContent: c.text })))));
   const u = st.usage;
   body.append(card("Leistung", el("div", { class: "grid" },
@@ -109,6 +127,8 @@ async function load() {
     else { $("app").hidden = false; $("body").replaceChildren(el("p", { class: "err", textContent: e.message })); }
   }
   $("refresh").disabled = false;
+  clearTimeout(timer);
+  if (waiting) timer = setTimeout(load, 5000);
 }
 $("go").onclick = () => { token = $("token").value.trim(); if (token) { sessionStorage.setItem(KEY, token); load(); } };
 $("token").onkeydown = (e) => { if (e.key === "Enter") $("go").click(); };
