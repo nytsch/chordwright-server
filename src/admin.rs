@@ -9,6 +9,10 @@
 //!   GET  /api/admin/log      → { lines: [{ at, error, text }] } (?limit=, höchstens 1000; Tokens geschwärzt)
 //!   GET  /api/admin/changes  → { changes } wie /api/changes (?limit=, höchstens 500)
 //!   …    /api/admin/backups… → dieselben Wege wie /api/backups, dazu /<id>/zip
+//!   POST   /api/admin/session → Cookie für /admin/panel/ (nur wo es die Web-UI gibt)
+//!   DELETE /api/admin/session → Cookie weg
+//!   …      /admin/panel/      → die Web-UI des Add-ons (Musiker, Bibliotheken, KI,
+//!                               ChurchTools), durchgereicht an panel.rs auf 127.0.0.1
 //!   GET  /admin              → die Seite (ohne Token; sie fragt ihn und ruft die Wege oben)
 //!
 //!   POST /api/admin/update   → legt eine Update-Anforderung ab (nur das neueste Release)
@@ -312,6 +316,55 @@ pub async fn update_with_job() -> Value {
     let mut v = update().await;
     v["job"] = job(&state_dir());
     v
+}
+
+/// The add-on's web UI (panel.rs) where there is no Home Assistant in front
+/// of it: its port on this machine and the main library's token. Set once by
+/// the program; the server then hands `/admin/panel/` through to it, for a
+/// browser that logged in on the admin page (`POST /api/admin/session`).
+static PANEL: std::sync::OnceLock<(u16, String)> = std::sync::OnceLock::new();
+
+pub const PANEL_COOKIE: &str = "cw_panel";
+
+/// Hand `/admin/panel/` to the web UI on `port` (127.0.0.1), for the owner
+/// of the library with `token`. Only once; a token shorter than 16 never.
+pub fn set_panel(port: u16, token: &str) {
+    if token.len() >= 16 {
+        let _ = PANEL.set((port, token.to_string()));
+    }
+}
+
+/// The panel's port, when `token` is the token it is for.
+pub fn panel_for(token: &str) -> Option<u16> {
+    PANEL
+        .get()
+        .filter(|(_, t)| !token.is_empty() && t == token)
+        .map(|(p, _)| *p)
+}
+
+/// What the session cookie holds: an HMAC of the token, never the token.
+pub fn panel_cookie() -> Option<String> {
+    let (_, token) = PANEL.get()?;
+    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, token.as_bytes());
+    Some(crate::util::hex(
+        ring::hmac::sign(&key, b"chordwright-admin-panel").as_ref(),
+    ))
+}
+
+/// The panel's port, when the request's cookies carry a valid session.
+pub fn panel_by_cookie(cookies: &str) -> Option<u16> {
+    let want = panel_cookie()?;
+    let have = cookies.split(';').find_map(|c| {
+        let (k, v) = c.trim().split_once('=')?;
+        (k == PANEL_COOKIE).then_some(v)
+    })?;
+    let same = have.len() == want.len()
+        && have
+            .bytes()
+            .zip(want.bytes())
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+            == 0;
+    same.then(|| PANEL.get().map(|(p, _)| *p)).flatten()
 }
 
 #[cfg(test)]

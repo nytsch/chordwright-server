@@ -39,6 +39,7 @@ pub use assistant::{
 };
 pub use push::{open as open_push, DEFAULT_RELAY as DEFAULT_PUSH_RELAY, KINDS as PUSH_KINDS};
 
+pub use admin::set_panel as set_admin_panel;
 pub use certs::{ca_pin, ca_pin_of, certificate_names, ensure_own_certificate, Own};
 pub use churchtools::{
     clean_url as clean_churchtools_url, person_name as churchtools_person_name, ChurchTools,

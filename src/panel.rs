@@ -721,7 +721,15 @@ impl Ui {
             &self.panel.port,
             self.panel.public_url.as_deref(),
         );
-        let pick = if pick < spots.len() { pick } else { 0 };
+        // Ohne Home Assistant (VPS) ist die Adresse von draußen die einzige,
+        // unter der die Band den Server erreicht: sie ist dann die Vorgabe.
+        let pick = match pick {
+            usize::MAX if !self.panel.samba && self.panel.public_url.is_some() => {
+                spots.len().saturating_sub(1)
+            }
+            p if p < spots.len() => p,
+            _ => 0,
+        };
         // Über den Tunnel: Cloudflare hat ein echtes Zertifikat, die eigene CA braucht es dann nicht.
         let outside = self.panel.public_url.is_some() && pick + 1 == spots.len();
         let server = spots
@@ -2210,7 +2218,7 @@ fn answer(mut stream: TcpStream, ui: &Ui) {
                 .collect::<String>()
         })
         .and_then(|d| d.parse::<usize>().ok())
-        .unwrap_or(0);
+        .unwrap_or(usize::MAX);
     let id = param("i").unwrap_or_default();
     let message = param("m").and_then(|m| notice(&m));
     respond(
