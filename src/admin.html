@@ -213,6 +213,23 @@ function render(st, up, bk, log, ch) {
     kv(String(u.week.requests), "Anfragen, 7 Tage"), kv(bytes(u.week.bytes), "übertragen, 7 Tage")),
     el("p", {}, el("small", { textContent: "Anfragen je Stunde, letzte 24 h" })), bars(u.hourly),
     el("p", {}, el("small", { textContent: "Anfragen je Tag, letzte 7 Tage" })), bars(u.daily)));
+  if (st.panel) {
+    const open = el("button", { class: "primary", textContent: "Öffnen" });
+    open.onclick = async () => { open.disabled = true; try { await call("session", "POST"); location.href = "/admin/panel/"; } catch (e) { alert(e.message); open.disabled = false; } };
+    body.append(card("Band und Bibliotheken", el("div", { class: "row", style: "margin:0;align-items:center" }, open,
+      el("small", { textContent: "Musiker-Zugänge, QR-Codes zum Verbinden, weitere Bibliotheken, KI-Schlüssel und ChurchTools — die Web-UI des Add-ons." }))));
+  }
+  if (st.restartable) {
+    const again = el("button", { textContent: "Server neu starten" });
+    again.onclick = async () => {
+      if (!confirm("Server neu starten? Er ist ein paar Sekunden nicht erreichbar.")) return;
+      again.disabled = true; again.textContent = "Startet neu …";
+      try { await call("restart", "POST"); } catch (e) { alert(e.message); }
+      setTimeout(load, 6000);
+    };
+    body.append(card("Neustart", el("div", { class: "row", style: "margin:0;align-items:center" }, again,
+      el("small", { textContent: "Beendet das Programm; Docker startet es sofort wieder. Verbundene Geräte verbinden sich von selbst neu." }))));
+  }
   body.append(backupsCard(bk, st.library));
   body.append(logCard(log, ch));
 }
@@ -234,7 +251,7 @@ async function load() {
 $("go").onclick = () => { token = $("token").value.trim(); if (token) { sessionStorage.setItem(KEY, token); load(); } };
 $("token").onkeydown = (e) => { if (e.key === "Enter") $("go").click(); };
 $("refresh").onclick = load;
-$("logout").onclick = () => { token = ""; sessionStorage.removeItem(KEY); $("token").value = ""; $("app").hidden = true; $("login").hidden = false; };
+$("logout").onclick = () => { if (token) call("session", "DELETE").catch(() => {}); token = ""; sessionStorage.removeItem(KEY); $("token").value = ""; $("app").hidden = true; $("login").hidden = false; };
 if (token) load(); else $("login").hidden = false;
 setInterval(() => { if (token && !document.hidden) load(); }, 30000);
 </script>

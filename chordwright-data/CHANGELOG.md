@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.21.0
+
+- Die Web-UI des Add-ons auch ohne Home Assistant (VPS): Musiker-Zugänge, QR-Codes zum Verbinden, weitere Bibliotheken, KI-Schlüssel und ChurchTools. Die Seite `/admin` öffnet sie nach der Anmeldung mit dem Token unter `/admin/panel/`; der Server reicht sie durch, sie selbst antwortet weiter nur auf dem eigenen Rechner. Die Anmeldung ist ein Cookie (`POST /api/admin/session`, HttpOnly, SameSite=Strict, 12 h, nur für `/admin/panel`), das nur eine HMAC des Tokens trägt. Unter Home Assistant bleibt alles beim Ingress.
+- Neustart aus der Verwaltung: `POST /api/admin/restart` beendet das Programm, Docker startet es neu (`restart: unless-stopped`). Nur das Programm ohne Home Assistant mit Web-UI (VPS), nie die Desktop-App; sonst 409. Die Seite `/admin` hat dafür den Knopf „Server neu starten“.
+- `compose.vps.yaml` startet die Web-UI (`ADDON_INGRESS_PORT`) und setzt `public_url` auf `https://${CHORDWRIGHT_DOMAIN}`, damit der QR-Code die Adresse von draußen zeigt; ohne Home Assistant ist sie die Vorgabe.
+
 ## 2.20.0
 
 - Protokoll in der Verwaltung: Die Seite `/admin` zeigt die letzten Änderungen an der Bibliothek (wer, was, wann) und das Server-Log seit dem Start. Dazu `GET /api/admin/log` (die letzten bis zu 1000 Zeilen aus stdout/stderr, im Speicher gehalten, Tokens geschwärzt) und `GET /api/admin/changes` (wie `/api/changes`), beide nur mit dem Token des Besitzers.

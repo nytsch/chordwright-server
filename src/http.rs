@@ -515,6 +515,9 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
             .body(Full::new(Bytes::from(crate::admin::PAGE)).boxed())
             .expect("valid response");
     }
+    if !s.stage_only && (path == "/admin/panel" || path.starts_with("/admin/panel/")) {
+        return panel(req, &path).await;
+    }
     if part(0) != Some("api") {
         let page = s
             .site
@@ -670,6 +673,42 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
             }
             return backups(&s, req, &parts[3..]).await;
         }
+        Some("admin") if part(2) == Some("session") && parts.len() == 3 => {
+            if access != Access::Owner || s.token.is_empty() || given != s.token {
+                return error(403, "owner only");
+            }
+            let https = header(req.headers(), "x-forwarded-proto").as_deref() == Some("https")
+                || s.ca_der.is_some();
+            let secure = if https { "; Secure" } else { "" };
+            let base = format!("Path=/admin/panel; HttpOnly; SameSite=Strict{secure}");
+            return match (
+                method.clone(),
+                crate::admin::panel_for(&given),
+                crate::admin::panel_cookie(),
+            ) {
+                (Method::POST, Some(_), Some(value)) => respond(
+                    200,
+                    Some(&json!({ "panel": "/admin/panel/" })),
+                    &[(
+                        "set-cookie",
+                        format!(
+                            "{}={value}; Max-Age=43200; {base}",
+                            crate::admin::PANEL_COOKIE
+                        ),
+                    )],
+                ),
+                (Method::POST, _, _) => error(404, "no panel here"),
+                (Method::DELETE, _, _) => respond(
+                    204,
+                    None,
+                    &[(
+                        "set-cookie",
+                        format!("{}=; Max-Age=0; {base}", crate::admin::PANEL_COOKIE),
+                    )],
+                ),
+                _ => error(405, "method not allowed"),
+            };
+        }
         Some("admin") if parts.len() == 3 && (method == Method::GET || method == Method::POST) => {
             // Only the owner's own token: not a musician, not a paired
             // browser, and never when the library has none.
@@ -677,6 +716,20 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
                 return error(403, "owner only");
             }
             return match part(2) {
+                Some("restart") if method == Method::POST => {
+                    if !crate::admin::restartable() {
+                        return error(
+                            409,
+                            "Neustart geht hier nicht (nur im Container auf dem VPS).",
+                        );
+                    }
+                    crate::say!("Neustart über die Verwaltung");
+                    tokio::spawn(async {
+                        tokio::time::sleep(Duration::from_millis(500)).await;
+                        std::process::exit(0);
+                    });
+                    send(202, json!({ "restarting": true }))
+                }
                 Some("update") if method == Method::POST => {
                     let (code, body) = crate::admin::request_update().await;
                     send(code, body)
@@ -686,7 +739,10 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
                     let https = header(req.headers(), "x-forwarded-proto").as_deref()
                         == Some("https")
                         || s.ca_der.is_some();
-                    send(200, crate::admin::status(&s, https, s.started))
+                    let mut st = crate::admin::status(&s, https, s.started);
+                    st["panel"] = json!(crate::admin::panel_for(&given).is_some());
+                    st["restartable"] = json!(crate::admin::restartable());
+                    send(200, st)
                 }
                 Some("update") => send(200, crate::admin::update_with_job().await),
                 Some("log") => {
@@ -1214,6 +1270,78 @@ async fn backups(s: &Arc<Shared>, req: Request<Incoming>, rest: &[String]) -> Re
     } else {
         error(405, "method not allowed")
     }
+}
+
+/// `/admin/panel/…`: the add-on's web UI, for a browser with the admin
+/// session cookie. The UI answers only this machine (panel.rs `allowed`), so
+/// the server asks it on 127.0.0.1 and hands the answer back. Its links and
+/// forms are relative (it is made for Home Assistant's ingress), so they stay
+/// under this path.
+async fn panel(req: Request<Incoming>, path: &str) -> Response<Body> {
+    let cookies = header(req.headers(), "cookie").unwrap_or_default();
+    let Some(port) = crate::admin::panel_by_cookie(&cookies) else {
+        return Response::builder()
+            .status(303)
+            .header("location", "/admin")
+            .header("cache-control", "no-store")
+            .body(Full::new(Bytes::new()).boxed())
+            .expect("valid response");
+    };
+    if path == "/admin/panel" {
+        return Response::builder()
+            .status(308)
+            .header("location", "/admin/panel/")
+            .body(Full::new(Bytes::new()).boxed())
+            .expect("valid response");
+    }
+    if path != "/admin/panel/" {
+        return error(404, "not found");
+    }
+    let method = req.method().clone();
+    if method != Method::GET && method != Method::POST {
+        return error(405, "method not allowed");
+    }
+    let query = req
+        .uri()
+        .query()
+        .map(|q| format!("?{q}"))
+        .unwrap_or_default();
+    let content_type = header(req.headers(), "content-type");
+    let limited = http_body_util::Limited::new(req.into_body(), 16 * 1024);
+    let body = match limited.collect().await {
+        Ok(b) => b.to_bytes(),
+        Err(_) => return error(413, "too large"),
+    };
+    let mut ask = Request::builder().method(method);
+    if let Some(ct) = content_type {
+        ask = ask.header("content-type", ct);
+    }
+    let reply = match crate::outbound::fetch(
+        &format!("http://127.0.0.1:{port}"),
+        ask,
+        &format!("/{query}"),
+        body,
+        Duration::from_secs(15),
+        8 << 20,
+    )
+    .await
+    {
+        Ok(r) => r,
+        Err(e) => return error(502, &format!("Web-UI antwortet nicht: {e}")),
+    };
+    let mut res = Response::builder()
+        .status(StatusCode::from_u16(reply.status).unwrap_or(StatusCode::BAD_GATEWAY))
+        .header("cache-control", "no-store")
+        .header("x-frame-options", "DENY")
+        .header("referrer-policy", "no-referrer");
+    if let Some(ct) = reply.content_type {
+        res = res.header("content-type", ct);
+    }
+    if let Some(location) = reply.location {
+        res = res.header("location", location);
+    }
+    res.body(Full::new(reply.body).boxed())
+        .expect("valid response")
 }
 
 async fn proposals_route(

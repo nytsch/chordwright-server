@@ -148,8 +148,17 @@ fn main() {
                 hub: server.hub(),
                 secret,
             };
-            if let Err(err) = panel::start(port, ui) {
-                chordwright_server::shout!("Web-UI startet nicht: {err}");
+            match panel::start(port, ui) {
+                Err(err) => chordwright_server::shout!("Web-UI startet nicht: {err}"),
+                // Ohne Home Assistant (VPS) kommt niemand per Ingress an die
+                // Web-UI: der Server reicht sie unter /admin/panel/ durch, nach
+                // der Anmeldung auf /admin mit dem Token.
+                Ok(()) if std::env::var("SUPERVISOR_TOKEN").map_or(true, |t| t.is_empty()) => {
+                    chordwright_server::set_admin_panel(port, &o.token);
+                    chordwright_server::allow_admin_restart();
+                    chordwright_server::say!("Web-UI: /admin/panel/ (nach Anmeldung auf /admin)");
+                }
+                Ok(()) => {}
             }
         }
     }

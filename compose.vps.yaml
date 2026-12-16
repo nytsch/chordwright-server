@@ -34,6 +34,11 @@ services:
       service: chordwright-data
     # Kein Port nach außen — nur Caddy erreicht den Server, im Docker-Netz.
     ports: !reset []
+    # Die Web-UI des Add-ons (Musiker, Bibliotheken, KI, ChurchTools). Ohne
+    # Home Assistant reicht der Server sie unter https://<domain>/admin/panel/
+    # durch, nach der Anmeldung auf /admin; sie selbst antwortet nur 127.0.0.1.
+    environment:
+      ADDON_INGRESS_PORT: "8099"
     configs:
       - source: chordwright-options
         target: /state/options.json
@@ -64,7 +69,8 @@ configs:
         "folder": "chordwright",
         "backup_every_hours": 24,
         "backup_keep": 14,
-        "push": true
+        "push": true,
+        "public_url": "https://${CHORDWRIGHT_DOMAIN}"
       }
   caddyfile:
     content: |
