@@ -81,7 +81,7 @@ fn parse_args(argv: &[String]) -> Args {
                         .ok()
                         .and_then(|t| serde_json::from_str::<Vec<Member>>(&t).ok())
                         .unwrap_or_else(|| {
-                            eprintln!("--members {file}: no list of musicians");
+                            chordwright_server::shout!("--members {file}: no list of musicians");
                             std::process::exit(1);
                         })
                 })
@@ -105,7 +105,7 @@ fn main() {
     let mut addon = None;
     if args.addon {
         let setup = addon::options().unwrap_or_else(|err| {
-            eprintln!("{err}");
+            chordwright_server::shout!("{err}");
             std::process::exit(1);
         });
         args.options = setup.options.clone();
@@ -117,7 +117,7 @@ fn main() {
         Err(err) => {
             // A port taken by another program, a folder that cannot be
             // written: say so and go, rather than sit there half started.
-            eprintln!("{err}");
+            chordwright_server::shout!("{err}");
             std::process::exit(1);
         }
     };
@@ -133,7 +133,7 @@ fn main() {
             server.hub(),
         ));
         for entry in registry.list() {
-            println!(
+            chordwright_server::say!(
                 "Bibliothek „{}“: {} unter /i/{}",
                 entry.name,
                 registry.dir_of(&entry).display(),
@@ -149,7 +149,7 @@ fn main() {
                 secret,
             };
             if let Err(err) = panel::start(port, ui) {
-                eprintln!("Web-UI startet nicht: {err}");
+                chordwright_server::shout!("Web-UI startet nicht: {err}");
             }
         }
     }
@@ -166,30 +166,30 @@ fn main() {
         if let Some(lan) = &ready.lan {
             line["lan"] = serde_json::json!(lan);
         }
-        println!("{line}");
+        chordwright_server::say!("{line}");
     } else if !args.addon {
-        println!("chordwright serve");
-        println!("  data   {}", ready.dir.display());
-        println!("  url    {}", ready.url);
+        chordwright_server::say!("chordwright serve");
+        chordwright_server::say!("  data   {}", ready.dir.display());
+        chordwright_server::say!("  url    {}", ready.url);
         for url in ready.lan.iter().flat_map(|l| &l.urls) {
-            println!("         {url}");
+            chordwright_server::say!("         {url}");
         }
         if let Some(port) = ready.loopback_port {
-            println!("  local  http://127.0.0.1:{port}");
+            chordwright_server::say!("  local  http://127.0.0.1:{port}");
         }
         for url in ready.lan.iter().flat_map(|l| &l.site) {
-            println!("  app    {url}");
+            chordwright_server::say!("  app    {url}");
         }
         if let Some(pin) = ready.lan.as_ref().and_then(|l| l.pin.as_deref()) {
-            println!("  pin    {pin}");
+            chordwright_server::say!("  pin    {pin}");
         }
         if let Some(code) = &o.pairing {
-            println!("  code   {code}");
+            chordwright_server::say!("  code   {code}");
         }
         if o.stage_only {
-            println!("  only the stage, no library");
+            chordwright_server::say!("  only the stage, no library");
         }
-        println!(
+        chordwright_server::say!(
             "  auth   {}",
             if o.token.is_empty() {
                 "none (loopback only)"
@@ -198,12 +198,13 @@ fn main() {
             }
         );
         if o.backup_every > 0.0 {
-            println!(
+            chordwright_server::say!(
                 "  backup every {} h when changed, newest {} kept",
-                o.backup_every, o.backup_keep
+                o.backup_every,
+                o.backup_keep
             );
         } else {
-            println!("  backup on request only");
+            chordwright_server::say!("  backup on request only");
         }
     }
 

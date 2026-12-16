@@ -219,7 +219,7 @@ async fn get_raw(
     let reply = outbound::fetch(&config.url, request, path, Bytes::new(), TIMEOUT, MAX_BYTES)
         .await
         .map_err(|e| {
-            eprintln!("churchtools: {e}");
+            crate::shout!("churchtools: {e}");
             upstream("unreachable")
         })?;
     Ok(reply)
@@ -235,7 +235,7 @@ fn checked(reply: Reply, path: &str) -> Result<Reply, Refusal> {
             // What ChurchTools says is why: the log keeps the start of it.
             let said =
                 String::from_utf8_lossy(&reply.body[..reply.body.len().min(300)]).into_owned();
-            eprintln!("churchtools: {path}: {status} {said}");
+            crate::shout!("churchtools: {path}: {status} {said}");
             Err(upstream_status(status))
         }
     }
@@ -638,12 +638,12 @@ async fn post_json(config: &ChurchTools, path: &str, body: &Value) -> Result<Val
     let reply = outbound::fetch(&config.url, request, path, body, TIMEOUT, MAX_BYTES)
         .await
         .map_err(|e| {
-            eprintln!("churchtools: {e}");
+            crate::shout!("churchtools: {e}");
             upstream("unreachable")
         })?;
     // A locked agenda, a song ChurchTools no longer has: ChurchTools says no.
     if matches!(reply.status, 409 | 422) {
-        eprintln!("churchtools: {path}: {}", reply.status);
+        crate::shout!("churchtools: {path}: {}", reply.status);
         return Err(Refusal {
             status: 409,
             body: json!({ "error": "refused", "status": reply.status }),

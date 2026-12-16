@@ -229,7 +229,7 @@ impl Journal {
         let written = std::fs::create_dir_all(&self.dir)
             .and_then(|_| write_atomic(&self.dir.join(FILE), text.as_bytes()));
         if let Err(err) = written {
-            eprintln!("Could not write the change journal: {err}");
+            crate::shout!("Could not write the change journal: {err}");
         }
     }
 }

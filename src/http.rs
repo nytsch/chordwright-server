@@ -615,6 +615,22 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
         denied => {
             seen.caller = Some(Caller::Denied);
             seen.kind = "denied";
+            // Into the log, for the admin page — at most one line in 5 s, so
+            // someone guessing tokens does not wash out everything else.
+            static LAST: AtomicI64 = AtomicI64::new(0);
+            let now = now_ms();
+            if now - LAST.load(Ordering::Relaxed) > 5_000 {
+                LAST.store(now, Ordering::Relaxed);
+                let from = header(req.headers(), "x-forwarded-for").unwrap_or_else(|| "?".into());
+                crate::shout!(
+                    "Abgewiesen ({}): {method} {path} von {from}",
+                    if denied.is_err() {
+                        "abgelaufen"
+                    } else {
+                        "falscher Token"
+                    }
+                );
+            }
             return error(
                 401,
                 if denied.is_err() {
@@ -673,6 +689,23 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
                     send(200, crate::admin::status(&s, https, s.started))
                 }
                 Some("update") => send(200, crate::admin::update_with_job().await),
+                Some("log") => {
+                    let limit = param("limit")
+                        .and_then(|l| l.trim().parse::<usize>().ok())
+                        .unwrap_or(300)
+                        .clamp(1, 1000);
+                    let members = s.members();
+                    let mut hide: Vec<&str> = vec![s.token.as_str()];
+                    hide.extend(members.iter().map(|m| m.token.as_str()));
+                    send(200, json!({ "lines": crate::log::recent(limit, &hide) }))
+                }
+                Some("changes") => {
+                    let limit = param("limit")
+                        .and_then(|l| l.trim().parse::<usize>().ok())
+                        .unwrap_or(100)
+                        .clamp(1, 500);
+                    send(200, json!({ "changes": s.journal.recent(limit) }))
+                }
                 _ => error(404, "unknown admin call"),
             };
         }
@@ -997,7 +1030,7 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
                 respond(204, None, &etag)
             }
             Err(e) => {
-                eprintln!("{e}");
+                crate::shout!("{e}");
                 error(500, &e)
             }
         };
@@ -1093,7 +1126,7 @@ async fn stage(s: &Arc<Shared>, req: Request<Incoming>, rest: &[String]) -> Resp
 async fn backups(s: &Arc<Shared>, req: Request<Incoming>, rest: &[String]) -> Response<Body> {
     let method = req.method().clone();
     let fail = |e: std::io::Error| {
-        eprintln!("{e}");
+        crate::shout!("{e}");
         error(500, &e.to_string())
     };
     if rest.is_empty() && method == Method::GET {
@@ -1106,9 +1139,11 @@ async fn backups(s: &Arc<Shared>, req: Request<Incoming>, rest: &[String]) -> Re
     if rest.is_empty() && method == Method::POST {
         return match blocking(s, |s| s.backups.create("manual")).await {
             Ok(entry) => {
-                println!(
+                crate::say!(
                     "Backup {} (manual): {} songs, {} sets",
-                    entry.id, entry.songs, entry.sets
+                    entry.id,
+                    entry.songs,
+                    entry.sets
                 );
                 send(201, json!(entry))
             }
@@ -1134,9 +1169,10 @@ async fn backups(s: &Arc<Shared>, req: Request<Incoming>, rest: &[String]) -> Re
         }
         s.journal
             .record("*", &restored.restored.id, by.as_deref(), "restore", true);
-        println!(
+        crate::say!(
             "Restored backup {}; what was there before is backup {}",
-            restored.restored.id, restored.safety.id
+            restored.restored.id,
+            restored.safety.id
         );
         // The watcher reports every file on its own; this tells each app that
         // the whole database moved, so it reads it again in one go.

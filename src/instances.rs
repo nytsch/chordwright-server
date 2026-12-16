@@ -177,7 +177,7 @@ impl Registry {
         };
         for entry in &list {
             if let Err(e) = registry.serve(entry) {
-                eprintln!("Bibliothek {}: {e}", entry.name);
+                chordwright_server::shout!("Bibliothek {}: {e}", entry.name);
             }
         }
         *registry.lock() = list;
@@ -263,7 +263,7 @@ impl Registry {
             self.hub.remove(&entry.id);
             return Err(e);
         }
-        println!(
+        chordwright_server::say!(
             "Bibliothek „{}“ angelegt: {} unter /i/{}",
             entry.name,
             self.dir_of(&entry).display(),
@@ -305,7 +305,7 @@ impl Registry {
             }
             return Err(e);
         }
-        println!("Bibliothek „{}“: neuer Token", entry.name);
+        chordwright_server::say!("Bibliothek „{}“: neuer Token", entry.name);
         Ok(())
     }
 
@@ -661,7 +661,7 @@ impl Registry {
             return Err(e);
         }
         self.hub.remove(id);
-        println!(
+        chordwright_server::say!(
             "Bibliothek „{}“ entfernt; der Ordner {} bleibt.",
             entry.name,
             self.dir_of(&entry).display()

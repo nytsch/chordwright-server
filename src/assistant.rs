@@ -338,7 +338,7 @@ impl Desk {
             writeln!(file, "{}", serde_json::to_string(&line).unwrap_or_default())
         };
         if let Err(e) = write() {
-            eprintln!("{}: {e}", self.log.display());
+            crate::shout!("{}: {e}", self.log.display());
         }
     }
 }
@@ -457,7 +457,7 @@ pub async fn ask(desk: Arc<Desk>, who: Asker, body: Value) -> Result<Value, Refu
                 break;
             }
             Err(e) => {
-                eprintln!("assistant: {e}");
+                crate::shout!("assistant: {e}");
                 failure = Some("failed");
                 break;
             }

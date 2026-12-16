@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.20.0
+
+- Protokoll in der Verwaltung: Die Seite `/admin` zeigt die letzten Änderungen an der Bibliothek (wer, was, wann) und das Server-Log seit dem Start. Dazu `GET /api/admin/log` (die letzten bis zu 1000 Zeilen aus stdout/stderr, im Speicher gehalten, Tokens geschwärzt) und `GET /api/admin/changes` (wie `/api/changes`), beide nur mit dem Token des Besitzers.
+- Abgewiesene Anfragen (falscher oder abgelaufener Token) stehen im Log, mit Weg und `x-forwarded-for`, höchstens eine Zeile alle 5 Sekunden.
+
 ## 2.19.0
 
 - Sicherungen in der Verwaltung: Die Seite `/admin` listet alle Sicherungen und kann eine anlegen, als ZIP herunterladen, die Bibliothek darauf zurücksetzen (der jetzige Stand wird vorher gesichert) und eine löschen. Dazu `GET /api/backups/:id/zip` (ein ZIP ohne Kompression, darin der Ordner `chordwright-<id>/` so, wie er auf dem Server liegt) und alle Sicherungs-Wege auch unter `/api/admin/backups…`, nur mit dem Token des Besitzers.

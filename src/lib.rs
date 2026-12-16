@@ -48,6 +48,8 @@ pub use site::{Files, Site};
 mod describe;
 mod http;
 mod journal;
+#[doc(hidden)]
+pub mod log;
 mod messages;
 mod pairing;
 mod proposals;
@@ -1375,7 +1377,7 @@ fn background(shared: &Arc<Shared>, runtime: &tokio::runtime::Handle) -> Vec<Joi
                 .await
                 {
                     Ok(Ok(Some(entry))) => {
-                        println!(
+                        crate::say!(
                             "Backup {} (auto, {}): {} songs, {} sets",
                             entry.id,
                             shared.root.display(),
@@ -1383,7 +1385,7 @@ fn background(shared: &Arc<Shared>, runtime: &tokio::runtime::Handle) -> Vec<Joi
                             entry.sets
                         )
                     }
-                    Ok(Err(e)) => eprintln!("Backup failed ({}): {e}", shared.root.display()),
+                    Ok(Err(e)) => crate::shout!("Backup failed ({}): {e}", shared.root.display()),
                     _ => {}
                 }
             }
@@ -1427,7 +1429,9 @@ fn watch(shared: &Arc<Shared>) -> Vec<notify::RecommendedWatcher> {
         match watched {
             Ok(w) => watchers.push(w),
             Err(e) => {
-                eprintln!("File watching unavailable for {sub} ({e}); live reload is off there.")
+                crate::shout!(
+                    "File watching unavailable for {sub} ({e}); live reload is off there."
+                )
             }
         }
     }

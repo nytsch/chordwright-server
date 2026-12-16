@@ -91,6 +91,20 @@ fn only_the_owner_reads_the_admin_calls() {
     );
     assert_eq!(get(port, "lea-token", "/api/admin/backups").0, "403");
 
+    // The log: kept lines, the owner's token blotted out; the change journal.
+    assert_eq!(get(port, "wrong", "/api/admin/status").0, "401");
+    let (status, _, log) = get(port, OWNER, "/api/admin/log");
+    assert_eq!(status, "200");
+    let lines = log["lines"].as_array().unwrap();
+    assert!(lines
+        .iter()
+        .any(|l| l["text"].as_str().unwrap().contains("Abgewiesen")));
+    assert!(!log.to_string().contains(OWNER));
+    let (status, _, changes) = get(port, OWNER, "/api/admin/changes?limit=5");
+    assert_eq!(status, "200");
+    assert!(changes["changes"].is_array());
+    assert_eq!(get(port, "lea-token", "/api/admin/log").0, "403");
+
     let (status, html, _) = get(port, "", "/admin");
     assert_eq!(status, "200");
     assert!(html.contains("Verwaltung"));
