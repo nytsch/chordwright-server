@@ -95,7 +95,11 @@ pub fn status(s: &Shared, https: bool, started: i64) -> Value {
 
     let mut checks = Vec::new();
     checks.push(match s.token.len() {
-        0 => level("token", "bad", "Kein Token gesetzt: jeder im Netz darf lesen und schreiben."),
+        0 => level(
+            "token",
+            "bad",
+            "Kein Token gesetzt: jeder im Netz darf lesen und schreiben.",
+        ),
         1..=23 => level("token", "warn", "Der Token ist kurz (unter 24 Zeichen)."),
         _ => level("token", "ok", "Token gesetzt."),
     });
@@ -112,27 +116,51 @@ pub fn status(s: &Shared, https: bool, started: i64) -> Value {
         None => level("backup", "bad", "Es gibt noch keine Sicherung."),
         Some(last) => {
             let age_h = parse_iso(&last.created_at).map(|t| (now - t) as f64 / 3.6e6);
-            let limit = if s.backup_every > 0.0 { s.backup_every * 2.0 } else { 24.0 * 7.0 };
+            let limit = if s.backup_every > 0.0 {
+                s.backup_every * 2.0
+            } else {
+                24.0 * 7.0
+            };
             match age_h {
                 Some(h) if h <= limit => level("backup", "ok", "Letzte Sicherung ist aktuell."),
-                _ => level("backup", "warn", "Die letzte Sicherung ist älter als erwartet."),
+                _ => level(
+                    "backup",
+                    "warn",
+                    "Die letzte Sicherung ist älter als erwartet.",
+                ),
             }
         }
     });
     checks.push(if s.pairing.is_some() {
-        level("pairing", "warn", "Ein Kopplungscode ist aktiv: Browser können sich damit anmelden.")
+        level(
+            "pairing",
+            "warn",
+            "Ein Kopplungscode ist aktiv: Browser können sich damit anmelden.",
+        )
     } else {
         level("pairing", "ok", "Keine offene Kopplung.")
     });
     checks.push(if expired > 0 {
-        level("members", "warn", &format!("{expired} abgelaufene(r) Musiker-Zugang/Zugänge, noch eingetragen."))
+        level(
+            "members",
+            "warn",
+            &format!("{expired} abgelaufene(r) Musiker-Zugang/Zugänge, noch eingetragen."),
+        )
     } else {
         level("members", "ok", "Keine abgelaufenen Zugänge.")
     });
     checks.push(if denied > 50 {
-        level("denied", "warn", &format!("{denied} abgewiesene Anfragen in 7 Tagen — Token geraten?"))
+        level(
+            "denied",
+            "warn",
+            &format!("{denied} abgewiesene Anfragen in 7 Tagen — Token geraten?"),
+        )
     } else {
-        level("denied", "ok", &format!("{denied} abgewiesene Anfragen in 7 Tagen."))
+        level(
+            "denied",
+            "ok",
+            &format!("{denied} abgewiesene Anfragen in 7 Tagen."),
+        )
     });
 
     json!({
@@ -161,7 +189,10 @@ pub fn status(s: &Shared, https: bool, started: i64) -> Value {
 
 fn newer(latest: &str, current: &str) -> bool {
     let parse = |v: &str| -> Vec<u64> {
-        v.trim_start_matches('v').split('.').map(|p| p.parse().unwrap_or(0)).collect()
+        v.trim_start_matches('v')
+            .split('.')
+            .map(|p| p.parse().unwrap_or(0))
+            .collect()
     };
     parse(latest) > parse(current)
 }
@@ -184,7 +215,11 @@ pub async fn update() -> Value {
     {
         Ok(r) if r.status == 200 => {
             let j = r.json();
-            let latest = j["tag_name"].as_str().unwrap_or_default().trim_start_matches('v').to_string();
+            let latest = j["tag_name"]
+                .as_str()
+                .unwrap_or_default()
+                .trim_start_matches('v')
+                .to_string();
             json!({
                 "current": current, "latest": latest, "newer": newer(&latest, current),
                 "url": j["html_url"], "published": j["published_at"],

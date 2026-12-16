@@ -48,15 +48,21 @@ fn only_the_owner_reads_the_admin_calls() {
     .unwrap();
     let port = server.ready().port;
 
-    let (status, _, status_json) = get(port, "owner-token-that-is-long-enough", "/api/admin/status");
+    let (status, _, status_json) =
+        get(port, "owner-token-that-is-long-enough", "/api/admin/status");
     assert_eq!(status, "200");
     assert_eq!(status_json["version"], env!("CARGO_PKG_VERSION"));
-    assert!(status_json["security"].as_array().is_some_and(|c| !c.is_empty()));
+    assert!(status_json["security"]
+        .as_array()
+        .is_some_and(|c| !c.is_empty()));
     assert_eq!(status_json["library"]["members"], 1);
 
     assert_eq!(get(port, "lea-token", "/api/admin/status").0, "403");
     assert_eq!(get(port, "wrong", "/api/admin/status").0, "401");
-    assert_eq!(get(port, "owner-token-that-is-long-enough", "/api/admin/nope").0, "404");
+    assert_eq!(
+        get(port, "owner-token-that-is-long-enough", "/api/admin/nope").0,
+        "404"
+    );
 
     let (status, html, _) = get(port, "", "/admin");
     assert_eq!(status, "200");

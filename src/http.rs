@@ -654,7 +654,8 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
             }
             return match part(2) {
                 Some("status") => {
-                    let https = header(req.headers(), "x-forwarded-proto").as_deref() == Some("https")
+                    let https = header(req.headers(), "x-forwarded-proto").as_deref()
+                        == Some("https")
                         || s.ca_der.is_some();
                     send(200, crate::admin::status(&s, https, s.started))
                 }
