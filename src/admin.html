@@ -11,6 +11,14 @@
   * { box-sizing: border-box; }
   body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
   main { max-width: 860px; margin: 0 auto; padding: 16px; }
+  nav { display:flex; gap:6px; flex-wrap:wrap; position:sticky; top:0; z-index:1; background:var(--bg); padding:8px 0; margin-bottom:8px; }
+  nav button[aria-current] { background:var(--ink); color:var(--card); border-color:var(--ink); }
+  .count { display:inline-block; min-width:18px; margin-left:6px; padding:0 5px; border-radius:9px; background:var(--acc); color:#fff; font-size:12px; line-height:18px; text-align:center; }
+  @media (max-width: 520px) { h1 { flex-basis:100%; } nav { gap:4px; } nav button { padding:0 10px; font-size:14px; } }
+  .todo { display:flex; gap:10px; align-items:center; padding:8px 0; border-top:1px solid var(--line); }
+  .todo:first-of-type { border-top:0; }
+  .todo .what { flex:1; min-width:0; }
+  .todo .dot { margin:0; }
   header { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:12px; }
   h1 { font-size:20px; margin:0; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   button { white-space:nowrap; font:inherit; min-height:36px; padding:0 14px; border-radius:18px; border:1px solid var(--line); background:var(--card); color:var(--ink); cursor:pointer; }
@@ -19,7 +27,7 @@
   input { font:inherit; min-height:40px; padding:0 12px; border-radius:10px; border:1px solid var(--line); background:var(--card); color:var(--ink); width:100%; }
   .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px 16px; margin-bottom:12px; }
   .card h2 { font-size:12px; letter-spacing:.06em; text-transform:uppercase; color:var(--mute); margin:0 0 10px; font-weight:600; }
-  .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap:10px; }
+  .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap:10px; }
   .kv b { display:block; font-size:22px; font-weight:650; }
   .kv span { color:var(--mute); font-size:13px; }
   .check { display:flex; gap:10px; align-items:flex-start; padding:6px 0; border-top:1px solid var(--line); }
@@ -33,8 +41,6 @@
   .tag { font-size:12px; padding:1px 8px; border-radius:10px; border:1px solid var(--line); color:var(--mute); }
   button.quiet { min-height:34px; padding:0 12px; }
   button.danger { color:var(--bad); }
-  .tabs { display:flex; gap:6px; margin-bottom:8px; }
-  .tabs button.on { background:var(--ink); color:var(--card); border-color:var(--ink); }
   .log { font:12px/1.5 ui-monospace, Menlo, Consolas, monospace; max-height:360px; overflow:auto; background:var(--bg); border-radius:8px; padding:8px 10px; }
   .log div { white-space:pre-wrap; word-break:break-word; }
   .log .e { color:var(--bad); }
@@ -66,6 +72,7 @@
       <button id="refresh">Aktualisieren</button>
       <button id="logout">Abmelden</button>
     </header>
+    <nav id="nav"></nav>
     <div id="body"></div>
   </div>
 </main>
@@ -81,12 +88,15 @@ function el(tag, props, ...kids) {
   for (const k of kids) e.append(k);
   return e;
 }
-async function call(path, method) {
-  const r = await fetch("/api/admin/" + path, { method: method || "GET", headers: { authorization: "Bearer " + token } });
+async function api(path, method, body) {
+  const headers = { authorization: "Bearer " + token };
+  if (body) headers["content-type"] = "application/json";
+  const r = await fetch("/api/" + path, { method: method || "GET", headers, body: body && JSON.stringify(body) });
   if (r.status === 401 || r.status === 403) throw Object.assign(new Error("Token abgelehnt"), { auth: true });
   if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || "Fehler " + r.status); }
   return r.status === 204 ? null : r.json();
 }
+const call = (path, method) => api("admin/" + path, method);
 async function download(path, name) {
   const r = await fetch("/api/admin/" + path, { headers: { authorization: "Bearer " + token } });
   if (!r.ok) throw new Error("Fehler " + r.status);
@@ -105,7 +115,7 @@ const bars = (list) => { const max = Math.max(1, ...list); return el("div", { cl
 const REASON = { auto: "automatisch", manual: "von Hand", restore: "vor Wiederherstellen" };
 const when = (iso) => iso ? new Date(iso).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" }) : "–";
 async function act(button, work) {
-  const all = document.querySelectorAll("#backups button");
+  const all = document.querySelectorAll("#body button");
   all.forEach((b) => b.disabled = true);
   const label = button.textContent; button.textContent = "…";
   try { await work(); } catch (e) { alert(e.message); }
@@ -134,7 +144,6 @@ function backupsCard(bk, l) {
   return card(`Sicherungen · ${bk.backups.length}`, list);
 }
 
-let logTab = "changes";
 const ACTION = { write: "änderte", remove: "löschte", file: "Datei von Hand:", restore: "holte zurück:" };
 function detailText(d) {
   const at = (x) => x.in ? ` (${x.in})` : "";
@@ -149,48 +158,120 @@ function detailText(d) {
     default: return "";
   }
 }
-function logCard(log, ch) {
+function changesCard(ch) {
   const box = el("div");
-  const show = () => {
-    box.replaceChildren();
-    if (logTab === "log") {
-      const out = el("div", { class: "log" });
-      if (!log.lines.length) out.append(el("div", { textContent: "Noch nichts im Log seit dem Start." }));
-      for (const l of log.lines) out.append(el("div", { class: l.error ? "e" : "" }, el("time", { textContent: new Date(l.at).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "medium" }) }), l.text));
-      box.append(out);
-      out.scrollTop = out.scrollHeight;
-    } else {
-      if (!ch.changes.length) box.append(el("p", { textContent: "Noch keine Änderungen." }));
-      for (const c of ch.changes) {
-        const details = (c.detail || []).map(detailText).filter(Boolean).join(" · ");
-        box.append(el("div", { class: "ch" }, el("time", { textContent: when(c.at) }),
-          el("div", { class: "what", title: `${c.db}/${c.key}` }, el("b", { textContent: c.by || "jemand" }), ` ${ACTION[c.action] || c.action} `, el("span", { textContent: c.key }),
-            details ? el("small", { textContent: " · " + details }) : "")));
-      }
-    }
-    for (const b of tabs.children) b.classList.toggle("on", b.dataset.tab === logTab);
-  };
-  const tab = (id, label) => { const b = el("button", { class: "quiet", textContent: label }); b.dataset.tab = id; b.onclick = () => { logTab = id; show(); }; return b; };
-  const tabs = el("div", { class: "tabs" }, tab("changes", "Änderungen"), tab("log", "Server-Log"));
-  show();
-  return card("Protokoll", tabs, box);
+  if (!ch.changes.length) box.append(el("p", { textContent: "Noch keine Änderungen." }));
+  for (const c of ch.changes) {
+    const details = (c.detail || []).map(detailText).filter(Boolean).join(" · ");
+    box.append(el("div", { class: "ch" }, el("time", { textContent: when(c.at) }),
+      el("div", { class: "what", title: `${c.db}/${c.key}` }, el("b", { textContent: c.by || "jemand" }), ` ${ACTION[c.action] || c.action} `, el("span", { textContent: c.key }),
+        details ? el("small", { textContent: " · " + details }) : "")));
+  }
+  return card("Letzte Änderungen", box);
+}
+function logCard(log) {
+  const out = el("div", { class: "log" });
+  if (!log.lines.length) out.append(el("div", { textContent: "Noch nichts im Log seit dem Start." }));
+  for (const l of log.lines) out.append(el("div", { class: l.error ? "e" : "" }, el("time", { textContent: new Date(l.at).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "medium" }) }), l.text));
+  requestAnimationFrame(() => { out.scrollTop = out.scrollHeight; });
+  return card("Server-Log", out);
 }
 
-function render(st, up, bk, log, ch) {
-  $("title").textContent = "Chordwright-Server " + st.version;
-  const body = $("body"); body.replaceChildren();
-  const bad = st.security.filter((c) => c.level !== "ok").length;
-  body.append(card("Zustand", el("div", { class: "grid" },
-    kv(span(st.uptimeS), "läuft seit"), kv(st.library.songs + " / " + st.library.sets, "Lieder / Sets"),
-    kv(bytes(st.library.dirBytes), "Daten auf der Platte"), kv(String(st.process.listeners), "offene Verbindungen"),
-    kv(kb(st.process.rssKb), "Speicher des Servers"), kv(st.host.load.join(" · ") || "–", "Last (1/5/15 min)"),
-    kv(kb(st.host.memAvailableKb) + " frei", "von " + kb(st.host.memTotalKb)), kv(span(st.host.uptimeS), "Rechner läuft seit"), kv(String(st.library.members), "Musiker-Zugänge"))));
+const PAGES = [["uebersicht", "Übersicht"], ["band", "Band"], ["lieder", "Lieder"], ["sicherungen", "Sicherungen"], ["system", "System"]];
+let data = null;
+const openProposals = new Map();
+const page = () => PAGES.some(([id]) => id === location.hash.slice(1)) ? location.hash.slice(1) : "uebersicht";
+const go = (id) => { location.hash = id; };
+const button = (text, onclick, cls) => el("button", { class: cls || "quiet", textContent: text, onclick });
+const todo = (level, text, action) => el("div", { class: "todo" }, el("span", { class: "dot " + level }), el("div", { class: "what", textContent: text }), action || "");
+const pending = () => data.proposals.filter((p) => p.status === "open");
+
+function panelButton(label) {
+  const open = el("button", { class: "primary", textContent: label });
+  open.onclick = async () => { open.disabled = true; try { await call("session", "POST"); location.href = "/admin/panel/"; } catch (e) { alert(e.message); open.disabled = false; } };
+  return open;
+}
+
+function overview() {
+  const { st, up, bk } = data;
+  const list = [];
+  const open = pending().length;
+  if (open) list.push(todo("warn", `${open} ${open === 1 ? "Vorschlag wartet" : "Vorschläge warten"} auf dich`, button("Ansehen", () => go("lieder"))));
+  if (up.newer) list.push(todo("warn", `Version ${up.latest} ist da`, button("Ansehen", () => go("system"))));
+  for (const c of st.security) if (c.level !== "ok") list.push(todo(c.level, c.text));
+  if (!list.length) list.push(todo("ok", "Alles in Ordnung, nichts zu tun."));
+  const last = bk.backups[0];
+  return [
+    card("Zu tun", ...list),
+    card("Auf einen Blick", el("div", { class: "grid" },
+      kv(String(st.library.songs), "Lieder"), kv(String(st.library.sets), "Sets"),
+      kv(String(st.library.members), "Musiker-Zugänge"), kv(String(st.process.listeners), "offene Verbindungen"),
+      kv(last ? when(last.createdAt) : "–", "letzte Sicherung"), kv(String(st.usage.week.requests), "Anfragen, 7 Tage"))),
+  ];
+}
+
+const CAN = { read: "liest", suggest: "schlägt vor", sets: "pflegt Sets", all: "bearbeitet alles", admin: "Leitung" };
+function band() {
+  const { st, roster } = data;
+  const names = Object.fromEntries(roster.roles.map((r) => [r.id, r.name]));
+  const list = roster.members.map((m) => el("div", { class: "bk" },
+    el("div", { class: "what" }, el("b", { textContent: m.name }),
+      el("small", { textContent: (m.roles.map((r) => names[r] || r).join(", ") || "ohne Instrument") + (m.plays === false ? " · liest nur mit" : "") })),
+    el("span", { class: "tag", textContent: CAN[m.can || "read"] || m.can })));
+  if (!list.length) list.push(el("p", { textContent: "Noch keine Musiker eingetragen." }));
+  const out = [card(`Band · ${roster.members.length}`, ...list)];
+  out.push(card("Bearbeiten", st.panel
+    ? el("div", { class: "row", style: "margin:0;align-items:center" }, panelButton("Öffnen"),
+        el("small", { textContent: "Zugänge anlegen und ändern, QR-Codes, weitere Bibliotheken, KI-Schlüssel und ChurchTools." }))
+    : el("small", { textContent: "Zugänge werden in der Web-UI des Add-ons oder in der App gepflegt." })));
+  return out;
+}
+
+async function decide(b, p, accept) {
+  if (!confirm(accept ? `„${p.title || "Vorschlag"}“ übernehmen?` : `„${p.title || "Vorschlag"}“ ablehnen? Was noch offen ist, kommt nicht in die Bibliothek.`)) return;
+  await act(b, async () => {
+    const path = "proposals/" + encodeURIComponent(p.id);
+    if (!accept) return api(path, "DELETE");
+    const done = await api(path + "/accept", "POST", {});
+    openProposals.delete(p.id);
+    if (done.conflicts.length || done.held.length) alert("Teilweise übernommen. Was sich inzwischen geändert hat, ist offen geblieben.");
+  });
+}
+function proposalRow(p) {
+  const details = el("div");
+  const fill = (full) => details.replaceChildren(...full.changes.filter((c) => c.state === "open").map((c) =>
+    el("small", { style: "display:block", textContent: (c.remove ? "löschen: " : "ändern: ") + c.label + (c.stale ? " (inzwischen geändert)" : "") })));
+  if (openProposals.has(p.id)) fill(openProposals.get(p.id));
+  const show = button("Was ändert sich?", async () => {
+    if (openProposals.delete(p.id)) return details.replaceChildren();
+    try { const full = await api("proposals/" + encodeURIComponent(p.id)); openProposals.set(p.id, full); fill(full); } catch (e) { alert(e.message); }
+  });
+  const yes = button("Übernehmen", null, "primary");
+  yes.onclick = () => decide(yes, p, true);
+  const no = button("Ablehnen", null, "quiet danger");
+  no.onclick = () => decide(no, p, false);
+  return el("div", { class: "bk" },
+    el("div", { class: "what" }, el("b", { textContent: p.title || "Vorschlag" }),
+      el("small", { textContent: `${p.by.name || "jemand"} · ${when(p.createdAt)} · ${p.open} offen` }),
+      p.note ? el("small", { textContent: p.note }) : "", details),
+    show, yes, no);
+}
+function songs() {
+  const open = pending();
+  return [
+    card(`Vorschläge · ${open.length}`, ...(open.length ? open.map(proposalRow) : [el("p", { textContent: "Nichts offen." })])),
+    changesCard(data.ch),
+  ];
+}
+
+function updateCard() {
+  const { up } = data;
   const job = up.job || {}, last = job.last, busy = job.pending || (last && last.state === "running");
-  const upCard = el("div", {});
-  if (up.error) upCard.append(el("p", { class: "err", textContent: "Update-Abfrage fehlgeschlagen: " + up.error }));
+  const box = el("div", {});
+  if (up.error) box.append(el("p", { class: "err", textContent: "Update-Abfrage fehlgeschlagen: " + up.error }));
   else if (up.newer) {
-    upCard.append(el("p", {}, "Neu: ", el("b", { textContent: up.latest }), " (installiert " + up.current + "). ", el("a", { href: up.url, target: "_blank", rel: "noopener", textContent: "Release ansehen" })));
-    if (!job.installed) upCard.append(el("small", { textContent: "Updater auf dem VPS nicht eingerichtet: sh scripts/vps-updater/install.sh" }));
+    box.append(el("p", {}, "Neu: ", el("b", { textContent: up.latest }), " (installiert " + up.current + "). ", el("a", { href: up.url, target: "_blank", rel: "noopener", textContent: "Release ansehen" })));
+    if (!job.installed) box.append(el("small", { textContent: "Updater auf dem VPS nicht eingerichtet: sh scripts/vps-updater/install.sh" }));
     else {
       const b = el("button", { class: "primary", textContent: busy ? "Läuft …" : "Update einspielen", disabled: !!busy });
       b.onclick = async () => {
@@ -199,26 +280,31 @@ function render(st, up, bk, log, ch) {
         try { await call("update", "POST"); } catch (e) { alert(e.message); }
         load();
       };
-      upCard.append(b);
+      box.append(b);
     }
-  } else upCard.append(el("p", { textContent: "Auf dem neuesten Stand (" + up.current + ")." }));
-  if (last) upCard.append(el("p", {}, el("small", { textContent: `Letztes Update: ${last.state} · ${last.version} · ${last.message} · ${new Date(last.at).toLocaleString("de-DE")}` })));
-  if (last && last.state === "failed" && last.log) upCard.append(el("pre", { textContent: last.log, style: "white-space:pre-wrap;font-size:12px;overflow:auto;max-height:200px" }));
-  body.append(card("Update", upCard));
-  waiting = !!busy;
-  body.append(card(bad ? `Sicherheit · ${bad} Hinweis(e)` : "Sicherheit", ...st.security.map((c) => el("div", { class: "check" }, el("span", { class: "dot " + c.level }), el("span", { textContent: c.text })))));
+  } else box.append(el("p", { textContent: "Auf dem neuesten Stand (" + up.current + ")." }));
+  if (last) box.append(el("p", {}, el("small", { textContent: `Letztes Update: ${last.state} · ${last.version} · ${last.message} · ${new Date(last.at).toLocaleString("de-DE")}` })));
+  if (last && last.state === "failed" && last.log) box.append(el("pre", { textContent: last.log, style: "white-space:pre-wrap;font-size:12px;overflow:auto;max-height:200px" }));
+  return card("Update", box);
+}
+
+function system() {
+  const { st, log } = data;
   const u = st.usage;
-  body.append(card("Leistung", el("div", { class: "grid" },
-    kv(String(u.day.requests), "Anfragen, 24 h"), kv(u.day.avgMs + " ms", "Rechenzeit je Anfrage, 24 h"),
-    kv(String(u.week.requests), "Anfragen, 7 Tage"), kv(bytes(u.week.bytes), "übertragen, 7 Tage")),
-    el("p", {}, el("small", { textContent: "Anfragen je Stunde, letzte 24 h" })), bars(u.hourly),
-    el("p", {}, el("small", { textContent: "Anfragen je Tag, letzte 7 Tage" })), bars(u.daily)));
-  if (st.panel) {
-    const open = el("button", { class: "primary", textContent: "Öffnen" });
-    open.onclick = async () => { open.disabled = true; try { await call("session", "POST"); location.href = "/admin/panel/"; } catch (e) { alert(e.message); open.disabled = false; } };
-    body.append(card("Band und Bibliotheken", el("div", { class: "row", style: "margin:0;align-items:center" }, open,
-      el("small", { textContent: "Musiker-Zugänge, QR-Codes zum Verbinden, weitere Bibliotheken, KI-Schlüssel und ChurchTools — die Web-UI des Add-ons." }))));
-  }
+  const out = [
+    updateCard(),
+    card("Sicherheit", ...st.security.map((c) => el("div", { class: "check" }, el("span", { class: "dot " + c.level }), el("span", { textContent: c.text })))),
+    card("Rechner", el("div", { class: "grid" },
+      kv(span(st.uptimeS), "Server läuft seit"), kv(bytes(st.library.dirBytes), "Daten auf der Platte"),
+      kv(kb(st.process.rssKb), "Speicher des Servers"), kv(st.host.load.join(" · ") || "–", "Last (1/5/15 min)"),
+      kv(kb(st.host.memAvailableKb) + " frei", "von " + kb(st.host.memTotalKb)), kv(span(st.host.uptimeS), "Rechner läuft seit"))),
+    card("Leistung", el("div", { class: "grid" },
+      kv(String(u.day.requests), "Anfragen, 24 h"), kv(u.day.avgMs + " ms", "Rechenzeit je Anfrage, 24 h"),
+      kv(String(u.week.requests), "Anfragen, 7 Tage"), kv(bytes(u.week.bytes), "übertragen, 7 Tage")),
+      el("p", {}, el("small", { textContent: "Anfragen je Stunde, letzte 24 h" })), bars(u.hourly),
+      el("p", {}, el("small", { textContent: "Anfragen je Tag, letzte 7 Tage" })), bars(u.daily)),
+    logCard(log),
+  ];
   if (st.restartable) {
     const again = el("button", { textContent: "Server neu starten" });
     again.onclick = async () => {
@@ -227,21 +313,39 @@ function render(st, up, bk, log, ch) {
       try { await call("restart", "POST"); } catch (e) { alert(e.message); }
       setTimeout(load, 6000);
     };
-    body.append(card("Neustart", el("div", { class: "row", style: "margin:0;align-items:center" }, again,
+    out.push(card("Neustart", el("div", { class: "row", style: "margin:0;align-items:center" }, again,
       el("small", { textContent: "Beendet das Programm; Docker startet es sofort wieder. Verbundene Geräte verbinden sich von selbst neu." }))));
   }
-  body.append(backupsCard(bk, st.library));
-  body.append(logCard(log, ch));
+  return out;
 }
+
+function render() {
+  if (!data) return;
+  const at = page();
+  $("title").textContent = "Chordwright-Server " + data.st.version;
+  $("nav").replaceChildren(...PAGES.map(([id, label]) => {
+    const b = button(label, () => go(id));
+    if (id === at) b.setAttribute("aria-current", "page");
+    if (id === "lieder" && pending().length) b.append(el("span", { class: "count", textContent: String(pending().length) }));
+    return b;
+  }));
+  const view = { uebersicht: overview, band, lieder: songs, sicherungen: () => [backupsCard(data.bk, data.st.library)], system }[at];
+  $("body").replaceChildren(...view());
+}
+addEventListener("hashchange", () => { render(); window.scrollTo(0, 0); });
+
 async function load() {
   $("refresh").disabled = true;
   try {
-    const [st, up, bk, log, ch] = await Promise.all([call("status"), call("update"), call("backups"), call("log"), call("changes")]);
+    const [st, up, bk, log, ch, roster, pr] = await Promise.all([call("status"), call("update"), call("backups"), call("log"), call("changes"), api("band"), api("proposals")]);
     const scroll = window.scrollY;
-    $("login").hidden = true; $("app").hidden = false; render(st, up, bk, log, ch);
+    data = { st, up, bk, log, ch, roster, proposals: pr.proposals };
+    const job = up.job || {};
+    waiting = !!(job.pending || (job.last && job.last.state === "running"));
+    $("login").hidden = true; $("app").hidden = false; render();
     window.scrollTo(0, scroll);
   } catch (e) {
-    if (e.auth) { token = ""; sessionStorage.removeItem(KEY); $("app").hidden = true; $("login").hidden = false; $("loginErr").textContent = $("token").value ? "Token abgelehnt." : ""; }
+    if (e.auth) { token = ""; data = null; sessionStorage.removeItem(KEY); $("app").hidden = true; $("login").hidden = false; $("loginErr").textContent = $("token").value ? "Token abgelehnt." : ""; }
     else { $("app").hidden = false; $("body").replaceChildren(el("p", { class: "err", textContent: e.message })); }
   }
   $("refresh").disabled = false;
