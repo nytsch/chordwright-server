@@ -33,6 +33,7 @@
   <h1 id="title">Beitreten</h1>
   <p class="mute" id="lead"></p>
   <div id="view"></div>
+  <p class="mute" style="text-align:center;margin-top:28px"><a href="datenschutz" id="ln-p">Datenschutz</a> · <a href="impressum" id="ln-i">Impressum</a></p>
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -73,7 +74,7 @@ function form(name) {
     el("label", { htmlFor: "name", textContent: "Dein Name" }), nameIn,
     el("label", { textContent: "Was spielst du?" }), roles,
     el("label", { class: "check" }, privacy, el("span", {},
-      "Ich habe den Hinweis zum Datenschutz gelesen und bin einverstanden. ",
+      "Ich habe den ", el("a", { href: "datenschutz", target: "_blank", textContent: "Hinweis zum Datenschutz" }), " gelesen und bin einverstanden. ",
       el("small", { textContent: "Gespeichert werden dein Name, deine Instrumente und der Zeitpunkt dieser Anfrage. Sehen kann das die Leitung der Bibliothek. Danach wird daraus dein Zugang. Du kannst jederzeit bei der Leitung verlangen, dass er und deine Daten gelöscht werden. Verantwortlich ist, wer diesen Server betreibt." }))),
     el("label", { class: "check" }, rights, el("span", {},
       "Ich lege nur Lieder, Texte und Akkorde ab, für die ich oder unsere Gemeinde die Rechte oder eine Lizenz haben. ",

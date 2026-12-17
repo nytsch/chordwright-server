@@ -163,6 +163,8 @@ pub struct Shared {
     pub id: Option<String>,
     /// New musicians who scan an invitation (join.rs).
     pub join: crate::join::Join,
+    /// Impressum und Datenschutz des Betreibers (legal.rs).
+    pub legal: crate::legal::Legal,
     pub root: PathBuf,
     pub token: String,
     pub backup_every: f64,
@@ -519,6 +521,27 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
             .body(Full::new(Bytes::from(crate::admin::PAGE)).boxed())
             .expect("valid response");
     }
+    if !s.stage_only
+        && (method == Method::GET || method == Method::HEAD)
+        && (path == "/datenschutz" || path == "/impressum")
+    {
+        let base = s.id.as_ref().map(|i| format!("/i/{i}")).unwrap_or_default();
+        let d = s.legal.get();
+        let html = if path == "/datenschutz" {
+            crate::legal::privacy(&d, &base)
+        } else {
+            crate::legal::imprint(&d, &base)
+        };
+        return Response::builder()
+            .status(200)
+            .header("content-type", "text/html; charset=utf-8")
+            .header("cache-control", "no-store")
+            .header("x-frame-options", "DENY")
+            .header("referrer-policy", "no-referrer")
+            .header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'")
+            .body(Full::new(Bytes::from(html)).boxed())
+            .expect("valid response");
+    }
     if !s.stage_only && method == Method::GET && path == "/join" {
         return Response::builder()
             .status(200)
@@ -729,7 +752,12 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
             };
         }
         // Libraries and the band: for whoever holds this library's token.
-        Some("admin") if matches!(part(2), Some("members" | "join" | "libraries" | "qr")) => {
+        Some("admin")
+            if matches!(
+                part(2),
+                Some("members" | "join" | "libraries" | "qr" | "legal")
+            ) =>
+        {
             if access != Access::Owner || s.token.is_empty() || given != s.token {
                 return error(403, "owner only");
             }
@@ -775,6 +803,7 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
                     st["restartable"] = json!(crate::admin::restartable() && s.id.is_none());
                     st["scope"] = json!(if s.id.is_some() { "library" } else { "server" });
                     st["libraryId"] = json!(s.id);
+                    st["legalFilled"] = json!(s.legal.is_filled());
                     st["libraryName"] = json!(s
                         .id
                         .as_deref()
@@ -1378,7 +1407,15 @@ async fn panel(req: Request<Incoming>, path: &str) -> Response<Body> {
     if let Some(location) = reply.location {
         res = res.header("location", location);
     }
-    res.body(Full::new(reply.body).boxed())
+    let html = reply.body.starts_with(b"<") || reply.body.windows(5).any(|w| w == b"<html");
+    let mut out = reply.body.to_vec();
+    if html {
+        if let Some(at) = out.windows(7).rposition(|w| w == b"</body>") {
+            let foot = crate::legal::footer("");
+            out.splice(at..at, foot.into_bytes());
+        }
+    }
+    res.body(Full::new(Bytes::from(out)).boxed())
         .expect("valid response")
 }
 

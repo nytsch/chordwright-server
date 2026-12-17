@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.22.1
+
+- Impressum und Datenschutz als Seiten des Servers: `/impressum` und `/datenschutz` (bei weiteren Bibliotheken unter `/i/<id>/…`), ohne Anmeldung lesbar. Der Betreiber bzw. die Leitung trägt Verantwortlichen, Anschrift, E-Mail, Hoster und Aufsichtsbehörde in der Verwaltung ein (Übersicht, `GET/POST /api/admin/legal`) und kreuzt an, ob ChurchTools, KI und Push genutzt werden; der Datenschutztext nennt nur, was zutrifft. Verlinkt von `/admin`, der Beitrittsseite (der Haken führt zum Text) und der Web-UI. Der Text ist ein Entwurf und gehört rechtlich geprüft.
+
 ## 2.22.0
 
 - Neue Verwaltung unter `/admin` in sechs Bereichen: Übersicht (was zu tun ist, Zugang zum Verbinden der App), Bibliotheken, Band, Lieder (Vorschläge übernehmen oder ablehnen, letzte Änderungen), Sicherungen und System. Das alte Panel bleibt unter `/admin/panel/` für KI-Schlüssel, ChurchTools und feinere Rechte.

@@ -131,6 +131,19 @@ pub async fn admin(s: &Arc<Shared>, req: Request<Incoming>, rest: &[String]) -> 
             Err(no) => no,
         };
     }
+    if rest.first().map(String::as_str) == Some("legal") && rest.len() == 1 {
+        return match method {
+            Method::GET => send(200, json!(s.legal.get())),
+            Method::POST => match json_body(req).await {
+                Ok(body) => match s.legal.set(&body) {
+                    Ok(d) => send(200, json!(d)),
+                    Err(e) => error(400, &e),
+                },
+                Err(no) => no,
+            },
+            _ => error(405, "method not allowed"),
+        };
+    }
     let Some(dir) = directory() else {
         return error(404, "not available here");
     };
