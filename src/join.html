@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Chordwright · Beitreten</title>
+<style>
+  :root { --bg:#f6f5f2; --card:#fff; --ink:#1d1d1f; --mute:#6b6b70; --line:#e2e0da; --acc:#c8372d; --ok:#2e7d4f; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#161617; --card:#212123; --ink:#f2f2f3; --mute:#9a9aa0; --line:#38383b; --ok:#5fc88a; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 460px; margin: 0 auto; padding: 20px 16px 40px; }
+  h1 { font-size:22px; margin:8px 0 4px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; margin-top:14px; }
+  label { display:block; font-weight:600; margin:14px 0 6px; }
+  input[type=text] { font:inherit; min-height:44px; padding:0 12px; border-radius:10px; border:1px solid var(--line); background:var(--bg); color:var(--ink); width:100%; }
+  .roles { display:flex; flex-wrap:wrap; gap:8px; }
+  .roles label { display:flex; align-items:center; gap:6px; margin:0; font-weight:400; border:1px solid var(--line); border-radius:20px; padding:8px 14px; min-height:44px; cursor:pointer; }
+  .roles input:checked + span { font-weight:600; }
+  .check { display:flex; gap:10px; align-items:flex-start; font-weight:400; margin:12px 0; }
+  .check input { margin-top:4px; width:20px; height:20px; flex:none; }
+  button { font:inherit; min-height:46px; padding:0 20px; border-radius:23px; border:1px solid var(--acc); background:var(--acc); color:#fff; cursor:pointer; width:100%; margin-top:8px; }
+  button:disabled { opacity:.5; cursor:default; }
+  small, .mute { color:var(--mute); font-size:13px; }
+  .err { color:var(--acc); }
+  .ok { color:var(--ok); }
+  a.btn { display:block; text-align:center; text-decoration:none; font:inherit; line-height:46px; border-radius:23px; background:var(--acc); color:#fff; margin-top:8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">Beitreten</h1>
+  <p class="mute" id="lead"></p>
+  <div id="view"></div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const APP = "https://beta.chordwright.app/";
+const base = location.pathname.replace(/\/join\/?$/, "");
+const api = (path, opts) => fetch(base + "/api/join" + path, opts).then(async (r) => ({ r, j: await r.json().catch(() => ({})) }));
+const ROLES = [["S", "Gesang"], ["A", "Akustikgitarre"], ["E", "E-Gitarre"], ["B", "Bass"], ["D", "Schlagzeug"], ["P", "Klavier"]];
+const KEY = "chordwright-join:" + base;
+const code = new URLSearchParams(location.hash.slice(1)).get("c") || "";
+if (code) history.replaceState(null, "", location.pathname);
+const el = (tag, props, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) { if (k === "class") e.className = v; else e[k] = v; }
+  e.append(...kids);
+  return e;
+};
+const show = (...nodes) => $("view").replaceChildren(...nodes);
+let timer = 0;
+
+function form(name) {
+  const nameIn = el("input", { type: "text", id: "name", autocomplete: "name", placeholder: "Vor- und Nachname", maxLength: 60 });
+  const roles = el("div", { class: "roles" }, ...ROLES.map(([id, label]) => el("label", {}, el("input", { type: "checkbox", value: id }), el("span", { textContent: label }))));
+  const privacy = el("input", { type: "checkbox" });
+  const rights = el("input", { type: "checkbox" });
+  const go = el("button", { textContent: "Beitritt anfragen", disabled: true });
+  const err = el("p", { class: "err" });
+  const sync = () => { go.disabled = !(nameIn.value.trim() && privacy.checked && rights.checked); };
+  [nameIn, privacy, rights].forEach((e) => e.addEventListener("input", sync));
+  go.onclick = async () => {
+    go.disabled = true; err.textContent = "";
+    const picked = [...roles.querySelectorAll("input:checked")].map((i) => i.value);
+    const { r, j } = await api("", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, name: nameIn.value, roles: picked, consent: true }) });
+    if (r.status === 201) { localStorage.setItem(KEY, JSON.stringify({ id: j.id, secret: j.secret })); wait(j.id, j.secret); return; }
+    err.textContent = r.status === 403 ? "Der Einladungscode stimmt nicht mehr. Bitte den QR-Code neu scannen." : r.status === 429 ? `Zu viele Versuche. Bitte in ${j.retryAfter} Sekunden noch einmal.` : r.status === 404 ? "Die Einladung ist abgelaufen." : (j.error || "Das hat nicht geklappt.");
+    sync();
+  };
+  show(el("div", { class: "card" },
+    el("label", { htmlFor: "name", textContent: "Dein Name" }), nameIn,
+    el("label", { textContent: "Was spielst du?" }), roles,
+    el("label", { class: "check" }, privacy, el("span", {},
+      "Ich habe den Hinweis zum Datenschutz gelesen und bin einverstanden. ",
+      el("small", { textContent: "Gespeichert werden dein Name, deine Instrumente und der Zeitpunkt dieser Anfrage. Sehen kann das die Leitung der Bibliothek. Danach wird daraus dein Zugang. Du kannst jederzeit bei der Leitung verlangen, dass er und deine Daten gelöscht werden. Verantwortlich ist, wer diesen Server betreibt." }))),
+    el("label", { class: "check" }, rights, el("span", {},
+      "Ich lege nur Lieder, Texte und Akkorde ab, für die ich oder unsere Gemeinde die Rechte oder eine Lizenz haben. ",
+      el("small", { textContent: "Die Leitung darf Inhalte entfernen und Zugänge sperren." }))),
+    go, err));
+}
+
+function done(token) {
+  const server = location.origin + base;
+  const link = APP + "#/settings/source?server=" + encodeURIComponent(server) + "&token=" + encodeURIComponent(token);
+  localStorage.removeItem(KEY);
+  show(el("div", { class: "card" },
+    el("p", { class: "ok", textContent: "Du bist freigegeben." }),
+    el("a", { class: "btn", href: link, textContent: "Chordwright öffnen" }),
+    el("p", {}, el("small", { textContent: "Dieser Link ist dein persönlicher Zugang. Gib ihn nicht weiter. Er wird nur dieses eine Mal angezeigt; öffne ihn gleich auf dem Gerät, das du nutzen willst." }))));
+}
+
+function wait(id, secret) {
+  show(el("div", { class: "card" }, el("p", { textContent: "Danke! Die Leitung sieht sich deine Anfrage an." }), el("p", {}, el("small", { textContent: "Lass diese Seite offen. Sobald du freigegeben bist, erscheint hier dein Zugang." }))));
+  clearTimeout(timer);
+  const poll = async () => {
+    const { r, j } = await api("/" + encodeURIComponent(id) + "?secret=" + encodeURIComponent(secret));
+    if (r.status === 404) { localStorage.removeItem(KEY); show(el("div", { class: "card" }, el("p", { class: "err", textContent: "Die Anfrage gibt es nicht mehr." }))); return; }
+    if (j.status === "approved") return j.token ? done(j.token) : show(el("div", { class: "card" }, el("p", { textContent: "Du bist freigegeben, der Zugang wurde aber schon abgeholt. Bitte die Leitung um einen neuen." })));
+    if (j.status === "rejected") { localStorage.removeItem(KEY); show(el("div", { class: "card" }, el("p", { textContent: "Die Leitung hat die Anfrage nicht freigegeben." }))); return; }
+    timer = setTimeout(poll, 4000);
+  };
+  poll();
+}
+
+(async () => {
+  const { r, j } = await api("");
+  if (!r.ok) { show(el("div", { class: "card" }, el("p", { class: "err", textContent: "Hier kann man nicht beitreten." }))); return; }
+  $("title").textContent = j.name ? `Beitreten: ${j.name}` : "Beitreten";
+  const saved = JSON.parse(localStorage.getItem(KEY) || "null");
+  if (saved) return wait(saved.id, saved.secret);
+  if (!j.enabled || !code) { show(el("div", { class: "card" }, el("p", { textContent: j.enabled ? "Bitte den QR-Code der Leitung scannen oder den Link aus der Einladung öffnen." : "Die Einladung ist nicht mehr gültig. Bitte die Leitung um eine neue." }))); return; }
+  $("lead").textContent = "Du wurdest eingeladen. Trag dich kurz ein, die Leitung gibt dich dann frei.";
+  form(j.name);
+})();
+</script>
+</body>
+</html>

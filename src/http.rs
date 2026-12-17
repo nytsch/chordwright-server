@@ -159,6 +159,10 @@ pub fn stage_line(snapshot: &Value) -> String {
 pub struct Shared {
     /// When this library was opened, ms since the epoch.
     pub started: i64,
+    /// `/i/<id>`: which of the further libraries this is; None: the server's own.
+    pub id: Option<String>,
+    /// New musicians who scan an invitation (join.rs).
+    pub join: crate::join::Join,
     pub root: PathBuf,
     pub token: String,
     pub backup_every: f64,
@@ -511,8 +515,19 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
             .header("cache-control", "no-store")
             .header("x-frame-options", "DENY")
             .header("referrer-policy", "no-referrer")
-            .header("content-security-policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'")
+            .header("content-security-policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob:; connect-src 'self'; base-uri 'none'; form-action 'none'")
             .body(Full::new(Bytes::from(crate::admin::PAGE)).boxed())
+            .expect("valid response");
+    }
+    if !s.stage_only && method == Method::GET && path == "/join" {
+        return Response::builder()
+            .status(200)
+            .header("content-type", "text/html; charset=utf-8")
+            .header("cache-control", "no-store")
+            .header("x-frame-options", "DENY")
+            .header("referrer-policy", "no-referrer")
+            .header("content-security-policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'")
+            .body(Full::new(Bytes::from(crate::manage::JOIN_PAGE)).boxed())
             .expect("valid response");
     }
     if !s.stage_only && (path == "/admin/panel" || path.starts_with("/admin/panel/")) {
@@ -613,6 +628,10 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
     if part(1) == Some("pair") && parts.len() == 2 {
         return pair(&s, req).await;
     }
+    // Whoever scans an invitation has no token yet; the code is what counts.
+    if part(1) == Some("join") && !s.stage_only {
+        return crate::manage::join(&s, req, &parts[2..], &query).await;
+    }
     let access = match s.access(&given) {
         Ok(Some(who)) => who,
         denied => {
@@ -709,11 +728,23 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
                 _ => error(405, "method not allowed"),
             };
         }
+        // Libraries and the band: for whoever holds this library's token.
+        Some("admin") if matches!(part(2), Some("members" | "join" | "libraries" | "qr")) => {
+            if access != Access::Owner || s.token.is_empty() || given != s.token {
+                return error(403, "owner only");
+            }
+            return crate::manage::admin(&s, req, &parts[2..]).await;
+        }
         Some("admin") if parts.len() == 3 && (method == Method::GET || method == Method::POST) => {
             // Only the owner's own token: not a musician, not a paired
             // browser, and never when the library has none.
             if access != Access::Owner || s.token.is_empty() || given != s.token {
                 return error(403, "owner only");
+            }
+            // The server itself (restart, update, its log) is for the owner of
+            // the main library, not for whoever runs one of the others.
+            if s.id.is_some() && matches!(part(2), Some("restart" | "update" | "log")) {
+                return error(403, "owner of the server only");
             }
             return match part(2) {
                 Some("restart") if method == Method::POST => {
@@ -741,7 +772,14 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
                         || s.ca_der.is_some();
                     let mut st = crate::admin::status(&s, https, s.started);
                     st["panel"] = json!(crate::admin::panel_for(&given).is_some());
-                    st["restartable"] = json!(crate::admin::restartable());
+                    st["restartable"] = json!(crate::admin::restartable() && s.id.is_none());
+                    st["scope"] = json!(if s.id.is_some() { "library" } else { "server" });
+                    st["libraryId"] = json!(s.id);
+                    st["libraryName"] = json!(s
+                        .id
+                        .as_deref()
+                        .and_then(|id| crate::directory::directory()?.library_name(id)));
+                    st["directory"] = json!(crate::directory::directory().is_some());
                     send(200, st)
                 }
                 Some("update") => send(200, crate::admin::update_with_job().await),

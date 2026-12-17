@@ -11,6 +11,14 @@
   * { box-sizing: border-box; }
   body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
   main { max-width: 860px; margin: 0 auto; padding: 16px; }
+  nav { display:flex; gap:6px; flex-wrap:wrap; position:sticky; top:0; z-index:1; background:var(--bg); padding:8px 0; margin-bottom:8px; }
+  nav button[aria-current] { background:var(--ink); color:var(--card); border-color:var(--ink); }
+  .count { display:inline-block; min-width:18px; margin-left:6px; padding:0 5px; border-radius:9px; background:var(--acc); color:#fff; font-size:12px; line-height:18px; text-align:center; }
+  @media (max-width: 520px) { h1 { flex-basis:100%; } nav { gap:4px; } nav button { padding:0 10px; font-size:14px; } }
+  .todo { display:flex; gap:10px; align-items:center; padding:8px 0; border-top:1px solid var(--line); }
+  .todo:first-of-type { border-top:0; }
+  .todo .what { flex:1; min-width:0; }
+  .todo .dot { margin:0; }
   header { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:12px; }
   h1 { font-size:20px; margin:0; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   button { white-space:nowrap; font:inherit; min-height:36px; padding:0 14px; border-radius:18px; border:1px solid var(--line); background:var(--card); color:var(--ink); cursor:pointer; }
@@ -19,7 +27,7 @@
   input { font:inherit; min-height:40px; padding:0 12px; border-radius:10px; border:1px solid var(--line); background:var(--card); color:var(--ink); width:100%; }
   .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px 16px; margin-bottom:12px; }
   .card h2 { font-size:12px; letter-spacing:.06em; text-transform:uppercase; color:var(--mute); margin:0 0 10px; font-weight:600; }
-  .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap:10px; }
+  .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap:10px; }
   .kv b { display:block; font-size:22px; font-weight:650; }
   .kv span { color:var(--mute); font-size:13px; }
   .check { display:flex; gap:10px; align-items:flex-start; padding:6px 0; border-top:1px solid var(--line); }
@@ -33,8 +41,6 @@
   .tag { font-size:12px; padding:1px 8px; border-radius:10px; border:1px solid var(--line); color:var(--mute); }
   button.quiet { min-height:34px; padding:0 12px; }
   button.danger { color:var(--bad); }
-  .tabs { display:flex; gap:6px; margin-bottom:8px; }
-  .tabs button.on { background:var(--ink); color:var(--card); border-color:var(--ink); }
   .log { font:12px/1.5 ui-monospace, Menlo, Consolas, monospace; max-height:360px; overflow:auto; background:var(--bg); border-radius:8px; padding:8px 10px; }
   .log div { white-space:pre-wrap; word-break:break-word; }
   .log .e { color:var(--bad); }
@@ -55,7 +61,7 @@
 <main>
   <div id="login" class="card" hidden>
     <h2>Anmelden</h2>
-    <p>Token des Besitzers dieses Servers.</p>
+    <p>Token des Besitzers, oder der Link, den du für deine Bibliothek bekommen hast.</p>
     <input id="token" type="password" autocomplete="current-password" placeholder="Token">
     <div class="row"><button class="primary" id="go">Anmelden</button></div>
     <p class="err" id="loginErr"></p>
@@ -66,13 +72,20 @@
       <button id="refresh">Aktualisieren</button>
       <button id="logout">Abmelden</button>
     </header>
+    <nav id="nav"></nav>
     <div id="body"></div>
   </div>
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
-const KEY = "chordwright-admin-token";
+const BASE = location.pathname.replace(/\/admin\/?$/, "");
+const KEY = "chordwright-admin-token:" + BASE;
+const APP = "https://beta.chordwright.app/";
 let waiting = false, timer = 0;
+// An administrator's link carries the token in the part after #, which the
+// browser never sends to a server: take it, keep it for this tab, hide it.
+const given = new URLSearchParams(location.hash.slice(1)).get("token");
+if (given) { sessionStorage.setItem(KEY, given); history.replaceState(null, "", location.pathname); }
 let token = sessionStorage.getItem(KEY) || "";
 
 function el(tag, props, ...kids) {
@@ -81,14 +94,17 @@ function el(tag, props, ...kids) {
   for (const k of kids) e.append(k);
   return e;
 }
-async function call(path, method) {
-  const r = await fetch("/api/admin/" + path, { method: method || "GET", headers: { authorization: "Bearer " + token } });
+async function api(path, method, body) {
+  const headers = { authorization: "Bearer " + token };
+  if (body) headers["content-type"] = "application/json";
+  const r = await fetch(BASE + "/api/" + path, { method: method || "GET", headers, body: body && JSON.stringify(body) });
   if (r.status === 401 || r.status === 403) throw Object.assign(new Error("Token abgelehnt"), { auth: true });
   if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || "Fehler " + r.status); }
   return r.status === 204 ? null : r.json();
 }
+const call = (path, method) => api("admin/" + path, method);
 async function download(path, name) {
-  const r = await fetch("/api/admin/" + path, { headers: { authorization: "Bearer " + token } });
+  const r = await fetch(BASE + "/api/admin/" + path, { headers: { authorization: "Bearer " + token } });
   if (!r.ok) throw new Error("Fehler " + r.status);
   const url = URL.createObjectURL(await r.blob());
   const a = el("a", { href: url, download: name });
@@ -105,7 +121,7 @@ const bars = (list) => { const max = Math.max(1, ...list); return el("div", { cl
 const REASON = { auto: "automatisch", manual: "von Hand", restore: "vor Wiederherstellen" };
 const when = (iso) => iso ? new Date(iso).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" }) : "–";
 async function act(button, work) {
-  const all = document.querySelectorAll("#backups button");
+  const all = document.querySelectorAll("#body button");
   all.forEach((b) => b.disabled = true);
   const label = button.textContent; button.textContent = "…";
   try { await work(); } catch (e) { alert(e.message); }
@@ -134,7 +150,6 @@ function backupsCard(bk, l) {
   return card(`Sicherungen · ${bk.backups.length}`, list);
 }
 
-let logTab = "changes";
 const ACTION = { write: "änderte", remove: "löschte", file: "Datei von Hand:", restore: "holte zurück:" };
 function detailText(d) {
   const at = (x) => x.in ? ` (${x.in})` : "";
@@ -149,48 +164,269 @@ function detailText(d) {
     default: return "";
   }
 }
-function logCard(log, ch) {
+function changesCard(ch) {
   const box = el("div");
-  const show = () => {
-    box.replaceChildren();
-    if (logTab === "log") {
-      const out = el("div", { class: "log" });
-      if (!log.lines.length) out.append(el("div", { textContent: "Noch nichts im Log seit dem Start." }));
-      for (const l of log.lines) out.append(el("div", { class: l.error ? "e" : "" }, el("time", { textContent: new Date(l.at).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "medium" }) }), l.text));
-      box.append(out);
-      out.scrollTop = out.scrollHeight;
-    } else {
-      if (!ch.changes.length) box.append(el("p", { textContent: "Noch keine Änderungen." }));
-      for (const c of ch.changes) {
-        const details = (c.detail || []).map(detailText).filter(Boolean).join(" · ");
-        box.append(el("div", { class: "ch" }, el("time", { textContent: when(c.at) }),
-          el("div", { class: "what", title: `${c.db}/${c.key}` }, el("b", { textContent: c.by || "jemand" }), ` ${ACTION[c.action] || c.action} `, el("span", { textContent: c.key }),
-            details ? el("small", { textContent: " · " + details }) : "")));
-      }
-    }
-    for (const b of tabs.children) b.classList.toggle("on", b.dataset.tab === logTab);
-  };
-  const tab = (id, label) => { const b = el("button", { class: "quiet", textContent: label }); b.dataset.tab = id; b.onclick = () => { logTab = id; show(); }; return b; };
-  const tabs = el("div", { class: "tabs" }, tab("changes", "Änderungen"), tab("log", "Server-Log"));
-  show();
-  return card("Protokoll", tabs, box);
+  if (!ch.changes.length) box.append(el("p", { textContent: "Noch keine Änderungen." }));
+  for (const c of ch.changes) {
+    const details = (c.detail || []).map(detailText).filter(Boolean).join(" · ");
+    box.append(el("div", { class: "ch" }, el("time", { textContent: when(c.at) }),
+      el("div", { class: "what", title: `${c.db}/${c.key}` }, el("b", { textContent: c.by || "jemand" }), ` ${ACTION[c.action] || c.action} `, el("span", { textContent: c.key }),
+        details ? el("small", { textContent: " · " + details }) : "")));
+  }
+  return card("Letzte Änderungen", box);
+}
+function logCard(log) {
+  const out = el("div", { class: "log" });
+  if (!log.lines.length) out.append(el("div", { textContent: "Noch nichts im Log seit dem Start." }));
+  for (const l of log.lines) out.append(el("div", { class: l.error ? "e" : "" }, el("time", { textContent: new Date(l.at).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "medium" }) }), l.text));
+  requestAnimationFrame(() => { out.scrollTop = out.scrollHeight; });
+  return card("Server-Log", out);
 }
 
-function render(st, up, bk, log, ch) {
-  $("title").textContent = "Chordwright-Server " + st.version;
-  const body = $("body"); body.replaceChildren();
-  const bad = st.security.filter((c) => c.level !== "ok").length;
-  body.append(card("Zustand", el("div", { class: "grid" },
-    kv(span(st.uptimeS), "läuft seit"), kv(st.library.songs + " / " + st.library.sets, "Lieder / Sets"),
-    kv(bytes(st.library.dirBytes), "Daten auf der Platte"), kv(String(st.process.listeners), "offene Verbindungen"),
-    kv(kb(st.process.rssKb), "Speicher des Servers"), kv(st.host.load.join(" · ") || "–", "Last (1/5/15 min)"),
-    kv(kb(st.host.memAvailableKb) + " frei", "von " + kb(st.host.memTotalKb)), kv(span(st.host.uptimeS), "Rechner läuft seit"), kv(String(st.library.members), "Musiker-Zugänge"))));
+const pages = () => [["uebersicht", "Übersicht"],
+  ...(data.st.scope === "server" && data.st.directory ? [["bibliotheken", "Bibliotheken"]] : []),
+  ["band", "Band"], ["lieder", "Lieder"], ["sicherungen", "Sicherungen"],
+  ...(data.st.scope === "server" ? [["system", "System"]] : [])];
+let data = null;
+// What was just made and must stay on screen until it is closed: an access, an administrator's link.
+let fresh = null, openAccess = null, showConnect = false;
+const here = () => location.origin + BASE;
+const enc = encodeURIComponent;
+const connectLink = (tok) => `${APP}#/settings/source?server=${enc(here())}&token=${enc(tok)}`;
+function qr(text) {
+  const img = el("img", { alt: "QR-Code", style: "width:100%;max-width:240px;border-radius:8px;background:#fff;display:block" });
+  fetch(BASE + "/api/admin/qr", { method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: JSON.stringify({ text }) })
+    .then((r) => r.ok ? r.blob() : Promise.reject()).then((b) => { img.src = URL.createObjectURL(b); }).catch(() => { img.alt = "QR-Code nicht verfügbar"; });
+  return img;
+}
+async function copy(text, b) {
+  try { await navigator.clipboard.writeText(text); const t = b.textContent; b.textContent = "Kopiert"; setTimeout(() => { b.textContent = t; }, 1500); }
+  catch { prompt("Link kopieren:", text); }
+}
+const linkBlock = (link, ...more) => el("div", {}, qr(link),
+  el("div", { class: "row" }, button("Link kopieren", (e) => copy(link, e.target)), ...more),
+  el("p", {}, el("small", { textContent: link.replace(/(token|c)=[^&]*/, "$1=…") })));
+const openProposals = new Map();
+const page = () => pages().some(([id]) => id === location.hash.slice(1)) ? location.hash.slice(1) : "uebersicht";
+const go = (id) => { location.hash = id; };
+const button = (text, onclick, cls) => el("button", { class: cls || "quiet", textContent: text, onclick });
+const todo = (level, text, action) => el("div", { class: "todo" }, el("span", { class: "dot " + level }), el("div", { class: "what", textContent: text }), action || "");
+const pending = () => data.proposals.filter((p) => p.status === "open");
+
+function panelButton(label) {
+  const open = el("button", { class: "primary", textContent: label });
+  open.onclick = async () => { open.disabled = true; try { await call("session", "POST"); location.href = "/admin/panel/"; } catch (e) { alert(e.message); open.disabled = false; } };
+  return open;
+}
+
+function overview() {
+  const { st, up, bk } = data;
+  const list = [];
+  const open = pending().length;
+  if (open) list.push(todo("warn", `${open} ${open === 1 ? "Vorschlag wartet" : "Vorschläge warten"} auf dich`, button("Ansehen", () => go("lieder"))));
+  if (up.newer) list.push(todo("warn", `Version ${up.latest} ist da`, button("Ansehen", () => go("system"))));
+  for (const c of st.security) if (c.level !== "ok") list.push(todo(c.level, c.text));
+  if (!list.length) list.push(todo("ok", "Alles in Ordnung, nichts zu tun."));
+  const last = bk.backups[0];
+  const connect = card("Lieder online verwalten", showConnect
+    ? el("div", {}, linkBlock(connectLink(token), button("Ausblenden", () => { showConnect = false; render(); })),
+        el("small", { textContent: "Öffnet Chordwright mit dem Zugang zu dieser Bibliothek: scannen oder den Link am Gerät öffnen. Der Link ist ein Vollzugang, gib ihn nicht weiter." }))
+    : el("div", { class: "row", style: "margin:0;align-items:center" }, button("Zugang für die App zeigen", () => { showConnect = true; render(); }, "primary"),
+        el("small", { textContent: "Songs, Sets und Einstellungen pflegst du in Chordwright, verbunden mit dieser Bibliothek." })));
+  return [
+    card("Zu tun", ...list),
+    connect,
+    card("Auf einen Blick", el("div", { class: "grid" },
+      kv(String(st.library.songs), "Lieder"), kv(String(st.library.sets), "Sets"),
+      kv(String(st.library.members), "Musiker-Zugänge"), kv(String(st.process.listeners), "offene Verbindungen"),
+      kv(last ? when(last.createdAt) : "–", "letzte Sicherung"), kv(String(st.usage.week.requests), "Anfragen, 7 Tage"))),
+  ];
+}
+
+const CAN = { read: "liest", suggest: "schlägt vor", sets: "pflegt Sets", all: "bearbeitet alles", admin: "Leitung" };
+const mk = (path, body) => api("admin/" + path, "POST", body);
+const roleBoxes = (roles, picked) => el("div", { class: "row", style: "flex-wrap:wrap;margin:6px 0" }, ...roles.map((r) => {
+  const box = el("input", { type: "checkbox", value: r.id, checked: (picked || []).includes(r.id), style: "width:auto;min-height:0" });
+  return el("label", { style: "display:flex;gap:4px;align-items:center" }, box, r.name);
+}));
+const pickedRoles = (box) => [...box.querySelectorAll("input:checked")].map((i) => i.value);
+const canSelect = (value) => {
+  const sel = el("select", { style: "font:inherit;min-height:34px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink)" });
+  for (const [id, label] of Object.entries(CAN)) sel.append(el("option", { value: id, textContent: label, selected: id === value }));
+  return sel;
+};
+const DAYS = [[0, "unbefristet"], [30, "30 Tage"], [90, "90 Tage"], [365, "1 Jahr"]];
+const daysSelect = () => {
+  const sel = el("select", { style: "font:inherit;min-height:34px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink)" });
+  for (const [d, label] of DAYS) sel.append(el("option", { value: d, textContent: label }));
+  return sel;
+};
+const left = (until) => until ? "bis " + new Date(until).toLocaleDateString("de-DE") : "";
+
+function memberRow(m, names) {
+  const sel = canSelect(m.can || "read");
+  sel.onchange = async () => { try { await mk("members/" + enc(m.id), { can: sel.value }); } catch (e) { alert(e.message); } load(); };
+  const del = button("Entfernen", null, "quiet danger");
+  del.onclick = () => confirm(`${m.name} entfernen? Mit diesem Zugang kommt niemand mehr hinein.`) && act(del, () => api("admin/members/" + enc(m.id), "DELETE"));
+  return el("div", { class: "bk" },
+    el("div", { class: "what" }, el("b", { textContent: m.name }),
+      el("small", { textContent: [m.roles.map((r) => names[r] || r).join(", ") || "ohne Instrument", m.plays === false ? "liest nur mit" : "", left(m.until)].filter(Boolean).join(" · ") })),
+    sel, del);
+}
+
+function addMember(roles) {
+  const name = el("input", { type: "text", placeholder: "Name", maxLength: 60 });
+  const picks = roleBoxes(roles, []);
+  const can = canSelect("read"), days = daysSelect();
+  const add = button("Zugang anlegen", null, "primary");
+  add.onclick = () => name.value.trim() && act(add, async () => {
+    const made = await mk("members", { name: name.value, roles: pickedRoles(picks), can: can.value, days: Number(days.value) });
+    fresh = { kind: "member", name: made.member.name, token: made.token };
+  });
+  return card("Zugang von Hand anlegen", name, picks, el("div", { class: "row", style: "align-items:center;flex-wrap:wrap" }, can, days, add));
+}
+
+function freshCard() {
+  if (!fresh) return [];
+  const close = button("Schließen", () => { fresh = null; render(); });
+  return [card(`Zugang für ${fresh.name}`, linkBlock(connectLink(fresh.token), close),
+    el("small", { textContent: "Scannen oder den Link am Handy öffnen: Chordwright ist dann verbunden. Der Link wird nur jetzt angezeigt; geh sparsam damit um, er ist der Zugang dieser Person." }))];
+}
+
+function joinCard(roles, names) {
+  const j = data.join;
+  const box = el("div", {});
+  const toggle = button(j.enabled ? "Einladung ausschalten" : "Einladung einschalten", null, j.enabled ? "quiet" : "primary");
+  toggle.onclick = () => act(toggle, () => mk("join", { enabled: !j.enabled }));
+  box.append(el("div", { class: "row", style: "margin:0 0 8px;align-items:center;flex-wrap:wrap" }, toggle,
+    el("small", { textContent: "Wer den QR-Code scannt, trägt sich ein und wartet, bis du ihn hier freigibst." })));
+  if (j.enabled) {
+    const link = `${here()}/join#c=${j.code}`;
+    const fresher = button("Neuer Code", null, "quiet");
+    fresher.onclick = () => confirm("Neuer Code? Der alte QR-Code gilt dann nicht mehr.") && act(fresher, () => mk("join", { rotate: true }));
+    box.append(linkBlock(link, fresher));
+  }
+  const open = j.requests.filter((r) => r.status === "pending");
+  for (const r of open) {
+    const can = canSelect("read");
+    const yes = button("Freigeben", null, "primary"), no = button("Ablehnen", null, "quiet danger");
+    yes.onclick = () => act(yes, () => mk("join/" + enc(r.id) + "/approve", { can: can.value }));
+    no.onclick = () => confirm(`Anfrage von ${r.name} ablehnen? Der Name wird gelöscht.`) && act(no, () => api("admin/join/" + enc(r.id), "DELETE"));
+    box.append(el("div", { class: "bk" }, el("div", { class: "what" }, el("b", { textContent: r.name }),
+      el("small", { textContent: r.roles.map((x) => names[x] || x).join(", ") + " · " + when(new Date(r.createdAt).toISOString()) })), can, yes, no));
+  }
+  return card(`Einladung per QR-Code${open.length ? " · " + open.length + " offen" : ""}`, box);
+}
+
+function band() {
+  const { st, roster, members } = data;
+  const names = Object.fromEntries(roster.roles.map((r) => [r.id, r.name]));
+  if (!st.directory) {
+    const list = roster.members.map((m) => el("div", { class: "bk" },
+      el("div", { class: "what" }, el("b", { textContent: m.name }),
+        el("small", { textContent: (m.roles.map((r) => names[r] || r).join(", ") || "ohne Instrument") + (m.plays === false ? " · liest nur mit" : "") })),
+      el("span", { class: "tag", textContent: CAN[m.can || "read"] || m.can })));
+    if (!list.length) list.push(el("p", { textContent: "Noch keine Musiker eingetragen." }));
+    return [card(`Band · ${roster.members.length}`, ...list),
+      card("Bearbeiten", st.panel
+        ? el("div", { class: "row", style: "margin:0;align-items:center" }, panelButton("Öffnen"), el("small", { textContent: "Zugänge, QR-Codes, KI-Schlüssel und ChurchTools in der Web-UI des Add-ons." }))
+        : el("small", { textContent: "Zugänge werden in der Web-UI des Add-ons oder in der App gepflegt." }))];
+  }
+  const list = members.members.map((m) => memberRow(m, names));
+  if (!list.length) list.push(el("p", { textContent: "Noch keine Musiker eingetragen." }));
+  const out = [...freshCard(), joinCard(roster.roles, names), card(`Band · ${members.members.length}`, ...list), addMember(roster.roles)];
+  if (st.panel && st.scope === "server") out.push(card("Weitere Einstellungen", el("div", { class: "row", style: "margin:0;align-items:center" }, panelButton("Öffnen"), el("small", { textContent: "KI-Schlüssel, ChurchTools und feinere Rechte in der Web-UI des Add-ons." }))));
+  return out;
+}
+
+function libraries() {
+  const create = el("input", { type: "text", placeholder: "Name der Bibliothek, zum Beispiel „Gemeinde Nord“", maxLength: 60 });
+  const make = button("Bibliothek anlegen", null, "primary");
+  make.onclick = () => create.value.trim() && act(make, async () => {
+    const made = await mk("libraries", { name: create.value });
+    openAccess = { id: made.id, name: made.name, token: (await api("admin/libraries/" + enc(made.id) + "/access")).token, created: true };
+  });
+  const rows = data.libs.libraries.map((l) => {
+    const stats = [l.songs != null ? `${l.songs} Lieder` : "", l.sets != null ? `${l.sets} Sets` : "", `${l.members} Zugänge`].filter(Boolean).join(" · ");
+    const parts = [el("div", { class: "what" }, el("b", { textContent: l.name }), el("small", { textContent: stats }))];
+    if (l.id) {
+      const access = button("Zugang", async () => {
+        try { openAccess = { id: l.id, name: l.name, token: (await api("admin/libraries/" + enc(l.id) + "/access")).token }; render(); } catch (e) { alert(e.message); }
+      });
+      const rename = button("Umbenennen", async () => {
+        const n = prompt("Neuer Name", l.name);
+        if (n && n.trim()) { try { await mk("libraries/" + enc(l.id) + "/rename", { name: n }); } catch (e) { alert(e.message); } load(); }
+      });
+      const renew = button("Neuer Token", null);
+      renew.onclick = () => confirm(`Neuer Token für „${l.name}“? Alle Geräte mit dem alten, auch die der Verwalter, müssen sich neu verbinden.`) && act(renew, async () => {
+        const t = await mk("libraries/" + enc(l.id) + "/token");
+        openAccess = { id: l.id, name: l.name, token: t.token };
+      });
+      const del = button("Entfernen", null, "quiet danger");
+      del.onclick = () => confirm(`„${l.name}“ aus dem Dienst nehmen? Sie ist dann nicht mehr erreichbar. Der Ordner mit den Songs bleibt auf dem Server.`) && act(del, () => api("admin/libraries/" + enc(l.id), "DELETE"));
+      parts.push(access, rename, renew, del);
+    }
+    return el("div", { class: "bk" }, ...parts);
+  });
+  const out = [];
+  if (openAccess) {
+    const adminLink = `${location.origin}/i/${openAccess.id}/admin#token=${enc(openAccess.token)}`;
+    out.push(card(`Zugang für die Verwalter von „${openAccess.name}“`,
+      el("p", { textContent: openAccess.created ? "Die Bibliothek ist angelegt. Schick diesen Link an die Person, die sie verwaltet: damit meldet sie sich an, lädt die Band ein und verbindet Chordwright." : "Der Link meldet an der Verwaltung dieser Bibliothek an. Er ist ein Vollzugang, gib ihn nur an die Verwalter." }),
+      linkBlock(adminLink, button("Schließen", () => { openAccess = null; render(); })),
+      el("small", { textContent: "Der Token steht nach dem # und geht nie an den Server. Ändern kannst du ihn mit „Neuer Token“." })));
+  }
+  out.push(card(`Bibliotheken · ${rows.length}`, ...rows));
+  out.push(card("Neue Bibliothek", create, el("div", { class: "row" }, make),
+    el("small", { textContent: "Jede Bibliothek hat eigene Songs, einen eigenen Token, eigene Sicherungen und eine eigene Band. Wer sie verwaltet, sieht nur sie." })));
+  return out;
+}
+
+async function decide(b, p, accept) {
+  if (!confirm(accept ? `„${p.title || "Vorschlag"}“ übernehmen?` : `„${p.title || "Vorschlag"}“ ablehnen? Was noch offen ist, kommt nicht in die Bibliothek.`)) return;
+  await act(b, async () => {
+    const path = "proposals/" + encodeURIComponent(p.id);
+    if (!accept) return api(path, "DELETE");
+    const done = await api(path + "/accept", "POST", {});
+    openProposals.delete(p.id);
+    if (done.conflicts.length || done.held.length) alert("Teilweise übernommen. Was sich inzwischen geändert hat, ist offen geblieben.");
+  });
+}
+function proposalRow(p) {
+  const details = el("div");
+  const fill = (full) => details.replaceChildren(...full.changes.filter((c) => c.state === "open").map((c) =>
+    el("small", { style: "display:block", textContent: (c.remove ? "löschen: " : "ändern: ") + c.label + (c.stale ? " (inzwischen geändert)" : "") })));
+  if (openProposals.has(p.id)) fill(openProposals.get(p.id));
+  const show = button("Was ändert sich?", async () => {
+    if (openProposals.delete(p.id)) return details.replaceChildren();
+    try { const full = await api("proposals/" + encodeURIComponent(p.id)); openProposals.set(p.id, full); fill(full); } catch (e) { alert(e.message); }
+  });
+  const yes = button("Übernehmen", null, "primary");
+  yes.onclick = () => decide(yes, p, true);
+  const no = button("Ablehnen", null, "quiet danger");
+  no.onclick = () => decide(no, p, false);
+  return el("div", { class: "bk" },
+    el("div", { class: "what" }, el("b", { textContent: p.title || "Vorschlag" }),
+      el("small", { textContent: `${p.by.name || "jemand"} · ${when(p.createdAt)} · ${p.open} offen` }),
+      p.note ? el("small", { textContent: p.note }) : "", details),
+    show, yes, no);
+}
+function songs() {
+  const open = pending();
+  return [
+    card(`Vorschläge · ${open.length}`, ...(open.length ? open.map(proposalRow) : [el("p", { textContent: "Nichts offen." })])),
+    changesCard(data.ch),
+  ];
+}
+
+function updateCard() {
+  const { up } = data;
   const job = up.job || {}, last = job.last, busy = job.pending || (last && last.state === "running");
-  const upCard = el("div", {});
-  if (up.error) upCard.append(el("p", { class: "err", textContent: "Update-Abfrage fehlgeschlagen: " + up.error }));
+  const box = el("div", {});
+  if (up.error) box.append(el("p", { class: "err", textContent: "Update-Abfrage fehlgeschlagen: " + up.error }));
   else if (up.newer) {
-    upCard.append(el("p", {}, "Neu: ", el("b", { textContent: up.latest }), " (installiert " + up.current + "). ", el("a", { href: up.url, target: "_blank", rel: "noopener", textContent: "Release ansehen" })));
-    if (!job.installed) upCard.append(el("small", { textContent: "Updater auf dem VPS nicht eingerichtet: sh scripts/vps-updater/install.sh" }));
+    box.append(el("p", {}, "Neu: ", el("b", { textContent: up.latest }), " (installiert " + up.current + "). ", el("a", { href: up.url, target: "_blank", rel: "noopener", textContent: "Release ansehen" })));
+    if (!job.installed) box.append(el("small", { textContent: "Updater auf dem VPS nicht eingerichtet: sh scripts/vps-updater/install.sh" }));
     else {
       const b = el("button", { class: "primary", textContent: busy ? "Läuft …" : "Update einspielen", disabled: !!busy });
       b.onclick = async () => {
@@ -199,26 +435,31 @@ function render(st, up, bk, log, ch) {
         try { await call("update", "POST"); } catch (e) { alert(e.message); }
         load();
       };
-      upCard.append(b);
+      box.append(b);
     }
-  } else upCard.append(el("p", { textContent: "Auf dem neuesten Stand (" + up.current + ")." }));
-  if (last) upCard.append(el("p", {}, el("small", { textContent: `Letztes Update: ${last.state} · ${last.version} · ${last.message} · ${new Date(last.at).toLocaleString("de-DE")}` })));
-  if (last && last.state === "failed" && last.log) upCard.append(el("pre", { textContent: last.log, style: "white-space:pre-wrap;font-size:12px;overflow:auto;max-height:200px" }));
-  body.append(card("Update", upCard));
-  waiting = !!busy;
-  body.append(card(bad ? `Sicherheit · ${bad} Hinweis(e)` : "Sicherheit", ...st.security.map((c) => el("div", { class: "check" }, el("span", { class: "dot " + c.level }), el("span", { textContent: c.text })))));
+  } else box.append(el("p", { textContent: "Auf dem neuesten Stand (" + up.current + ")." }));
+  if (last) box.append(el("p", {}, el("small", { textContent: `Letztes Update: ${last.state} · ${last.version} · ${last.message} · ${new Date(last.at).toLocaleString("de-DE")}` })));
+  if (last && last.state === "failed" && last.log) box.append(el("pre", { textContent: last.log, style: "white-space:pre-wrap;font-size:12px;overflow:auto;max-height:200px" }));
+  return card("Update", box);
+}
+
+function system() {
+  const { st, log } = data;
   const u = st.usage;
-  body.append(card("Leistung", el("div", { class: "grid" },
-    kv(String(u.day.requests), "Anfragen, 24 h"), kv(u.day.avgMs + " ms", "Rechenzeit je Anfrage, 24 h"),
-    kv(String(u.week.requests), "Anfragen, 7 Tage"), kv(bytes(u.week.bytes), "übertragen, 7 Tage")),
-    el("p", {}, el("small", { textContent: "Anfragen je Stunde, letzte 24 h" })), bars(u.hourly),
-    el("p", {}, el("small", { textContent: "Anfragen je Tag, letzte 7 Tage" })), bars(u.daily)));
-  if (st.panel) {
-    const open = el("button", { class: "primary", textContent: "Öffnen" });
-    open.onclick = async () => { open.disabled = true; try { await call("session", "POST"); location.href = "/admin/panel/"; } catch (e) { alert(e.message); open.disabled = false; } };
-    body.append(card("Band und Bibliotheken", el("div", { class: "row", style: "margin:0;align-items:center" }, open,
-      el("small", { textContent: "Musiker-Zugänge, QR-Codes zum Verbinden, weitere Bibliotheken, KI-Schlüssel und ChurchTools — die Web-UI des Add-ons." }))));
-  }
+  const out = [
+    updateCard(),
+    card("Sicherheit", ...st.security.map((c) => el("div", { class: "check" }, el("span", { class: "dot " + c.level }), el("span", { textContent: c.text })))),
+    card("Rechner", el("div", { class: "grid" },
+      kv(span(st.uptimeS), "Server läuft seit"), kv(bytes(st.library.dirBytes), "Daten auf der Platte"),
+      kv(kb(st.process.rssKb), "Speicher des Servers"), kv(st.host.load.join(" · ") || "–", "Last (1/5/15 min)"),
+      kv(kb(st.host.memAvailableKb) + " frei", "von " + kb(st.host.memTotalKb)), kv(span(st.host.uptimeS), "Rechner läuft seit"))),
+    card("Leistung", el("div", { class: "grid" },
+      kv(String(u.day.requests), "Anfragen, 24 h"), kv(u.day.avgMs + " ms", "Rechenzeit je Anfrage, 24 h"),
+      kv(String(u.week.requests), "Anfragen, 7 Tage"), kv(bytes(u.week.bytes), "übertragen, 7 Tage")),
+      el("p", {}, el("small", { textContent: "Anfragen je Stunde, letzte 24 h" })), bars(u.hourly),
+      el("p", {}, el("small", { textContent: "Anfragen je Tag, letzte 7 Tage" })), bars(u.daily)),
+    logCard(log),
+  ];
   if (st.restartable) {
     const again = el("button", { textContent: "Server neu starten" });
     again.onclick = async () => {
@@ -227,21 +468,48 @@ function render(st, up, bk, log, ch) {
       try { await call("restart", "POST"); } catch (e) { alert(e.message); }
       setTimeout(load, 6000);
     };
-    body.append(card("Neustart", el("div", { class: "row", style: "margin:0;align-items:center" }, again,
+    out.push(card("Neustart", el("div", { class: "row", style: "margin:0;align-items:center" }, again,
       el("small", { textContent: "Beendet das Programm; Docker startet es sofort wieder. Verbundene Geräte verbinden sich von selbst neu." }))));
   }
-  body.append(backupsCard(bk, st.library));
-  body.append(logCard(log, ch));
+  return out;
 }
+
+function render() {
+  if (!data) return;
+  const at = page();
+  const lib = data.st.scope === "library" && data.roster ? "Bibliothek" : "Chordwright-Server " + data.st.version;
+  $("title").textContent = data.st.libraryName || lib;
+  $("nav").replaceChildren(...pages().map(([id, label]) => {
+    const b = button(label, () => go(id));
+    if (id === at) b.setAttribute("aria-current", "page");
+    if (id === "lieder" && pending().length) b.append(el("span", { class: "count", textContent: String(pending().length) }));
+    return b;
+  }));
+  const view = { uebersicht: overview, bibliotheken: libraries, band, lieder: songs, sicherungen: () => [backupsCard(data.bk, data.st.library)], system }[at];
+  $("body").replaceChildren(...view());
+}
+addEventListener("hashchange", () => { render(); window.scrollTo(0, 0); });
+
 async function load() {
   $("refresh").disabled = true;
   try {
-    const [st, up, bk, log, ch] = await Promise.all([call("status"), call("update"), call("backups"), call("log"), call("changes")]);
+    const st = await call("status");
+    const server = st.scope === "server";
+    const dir = st.directory;
+    const [up, bk, log, ch, roster, pr, members, join, libs] = await Promise.all([
+      server ? call("update") : { newer: false, current: st.version, job: {} },
+      call("backups"), server ? call("log") : { lines: [] }, call("changes"), api("band"), api("proposals"),
+      dir ? call("members") : null, dir ? call("join") : null, dir && server ? call("libraries") : null]);
     const scroll = window.scrollY;
-    $("login").hidden = true; $("app").hidden = false; render(st, up, bk, log, ch);
+    data = { st, up, bk, log, ch, roster, proposals: pr.proposals, members, join, libs };
+    const job = up.job || {};
+    waiting = !!(job.pending || (job.last && job.last.state === "running"));
+    $("login").hidden = true; $("app").hidden = false;
+    document.title = (st.scope === "library" ? "Bibliothek" : "Chordwright-Server") + " · Verwaltung";
+    render();
     window.scrollTo(0, scroll);
   } catch (e) {
-    if (e.auth) { token = ""; sessionStorage.removeItem(KEY); $("app").hidden = true; $("login").hidden = false; $("loginErr").textContent = $("token").value ? "Token abgelehnt." : ""; }
+    if (e.auth) { token = ""; data = null; sessionStorage.removeItem(KEY); $("app").hidden = true; $("login").hidden = false; $("loginErr").textContent = $("token").value ? "Token abgelehnt." : ""; }
     else { $("app").hidden = false; $("body").replaceChildren(el("p", { class: "err", textContent: e.message })); }
   }
   $("refresh").disabled = false;
@@ -253,7 +521,10 @@ $("token").onkeydown = (e) => { if (e.key === "Enter") $("go").click(); };
 $("refresh").onclick = load;
 $("logout").onclick = () => { if (token) call("session", "DELETE").catch(() => {}); token = ""; sessionStorage.removeItem(KEY); $("token").value = ""; $("app").hidden = true; $("login").hidden = false; };
 if (token) load(); else $("login").hidden = false;
-setInterval(() => { if (token && !document.hidden) load(); }, 30000);
+setInterval(() => {
+  const typing = document.activeElement && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName) && $("body").contains(document.activeElement);
+  if (token && !document.hidden && !typing) load();
+}, 30000);
 </script>
 </body>
 </html>

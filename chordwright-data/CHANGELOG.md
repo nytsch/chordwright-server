@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.22.0
+
+- Neue Verwaltung unter `/admin` in sechs Bereichen: Übersicht (was zu tun ist, Zugang zum Verbinden der App), Bibliotheken, Band, Lieder (Vorschläge übernehmen oder ablehnen, letzte Änderungen), Sicherungen und System. Das alte Panel bleibt unter `/admin/panel/` für KI-Schlüssel, ChurchTools und feinere Rechte.
+- Bibliotheken für Administratoren: Der Besitzer des Servers legt Bibliotheken an (`/api/admin/libraries`) und gibt ihren Verwaltern einen Link `/i/<id>/admin#token=…`; der Token steht nach dem `#` und geht nie an den Server. Ein Verwalter sieht nur seine Bibliothek, Neustart, Update, Server-Log und andere Bibliotheken antworten ihm mit 403.
+- Band verwalten ohne das alte Panel: Zugänge anlegen, Rechte ändern, entfernen, mit QR-Code zum Verbinden der App (`/api/admin/members`).
+- Einladung per QR-Code: Die Leitung schaltet sie ein (`/api/admin/join`), die Beitrittsseite `/join#c=<code>` fragt Name und Instrumente, verlangt die Bestätigung eines Datenschutzhinweises und der Rechte an den Inhalten und legt erst nach Freigabe einen Zugang an. Der Token geht genau einmal an das anfragende Gerät; falsche Codes sperren 30 Sekunden, offene Anfragen sind begrenzt und verfallen nach 7 Tagen, abgelehnte verlieren sofort den Namen.
+- `POST /api/admin/qr` liefert einen QR-Code als SVG (der Text im Body, nie in der Adresse).
+- Neu in `docs/`: eine Vorlage für den Datenschutz von Server-Betreibern und Bausteine für die Erklärung der App.
+
 ## 2.21.0
 
 - Die Web-UI des Add-ons auch ohne Home Assistant (VPS): Musiker-Zugänge, QR-Codes zum Verbinden, weitere Bibliotheken, KI-Schlüssel und ChurchTools. Die Seite `/admin` öffnet sie nach der Anmeldung mit dem Token unter `/admin/panel/`; der Server reicht sie durch, sie selbst antwortet weiter nur auf dem eigenen Rechner. Die Anmeldung ist ein Cookie (`POST /api/admin/session`, HttpOnly, SameSite=Strict, 12 h, nur für `/admin/panel`), das nur eine HMAC des Tokens trägt. Unter Home Assistant bleibt alles beim Ingress.

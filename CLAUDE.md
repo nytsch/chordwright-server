@@ -1,21 +1,23 @@
 # Hinweise für KI-Assistenten
 
-## Release: Version heben, mergen — den Rest macht die CI
+## Release: Version im PR, Tag und Release macht die Automatik
 
-Home Assistant bietet das Add-on-Update an, sobald `version:` in
-`chordwright-data/config.yaml` auf `main` steigt, und das Image lädt das
-Programm aus dem GitHub-Release dieser Version. Deshalb hebt diese Version
-niemand von Hand, sondern `.github/workflows/auto-release.yml`, nachdem das
-Release fertig ist. Ein Tag von Hand ist nicht nötig.
+`auto-release.yml` läuft nach jedem Push auf `main`. Nennt `Cargo.toml` eine
+Version ohne Tag, legt der Workflow den Tag `vX.Y.Z` auf genau diesen Commit,
+baut das Release (`release.yml`) und hebt **erst danach** `version:` in
+`chordwright-data/config.yaml` auf `main`, mit einem eigenen kleinen Commit.
+Home Assistant bietet das Add-on-Update deshalb erst an, wenn die
+Programmdateien am Release hängen, die das Image lädt.
 
-1. Auf dem Feature-Branch die Version gleich erhöhen in `Cargo.toml`
-   (danach `cargo build`, damit `Cargo.lock` mitzieht), `package.json`,
-   `compose.yaml` (`BUILD_VERSION`), dazu einen Abschnitt `## X.Y.Z` in
-   `chordwright-data/CHANGELOG.md`. **`chordwright-data/config.yaml` nicht
-   anfassen** — `test.yml` lässt einen PR durchfallen, der dort die Version
-   ändert.
-2. PR mergen (Squash oder normal).
-3. `auto-release.yml` setzt auf main den Tag `vX.Y.Z`, baut das Release
-   (`release.yml`: Programmdateien, Release-Seite, Image-Probe) und hebt erst
-   dann `config.yaml` mit einem eigenen Commit von `github-actions[bot]`.
-   Bricht es ab: im Actions-Tab „auto-release“ → „Run workflow“ auf main.
+Im PR also:
+
+1. Die Version erhöhen in `Cargo.toml` (danach `cargo build`, damit
+   `Cargo.lock` mitzieht), `package.json` und `compose.yaml`
+   (`BUILD_VERSION`), dazu ein Abschnitt in `chordwright-data/CHANGELOG.md`.
+2. `chordwright-data/config.yaml` **nicht** anfassen: `test.yml` lehnt einen
+   Versionssprung dort im PR ab.
+3. Keinen Tag von Hand setzen. Ein Tag, dessen `config.yaml` die Version noch
+   nicht nennt, lässt `release.yml` abbrechen.
+4. Mergen, sobald die CI grün ist (normaler Merge oder Squash). Danach den
+   Lauf `auto-release` beobachten; bricht er ab, startet „Run workflow“ auf
+   `main` ihn neu.

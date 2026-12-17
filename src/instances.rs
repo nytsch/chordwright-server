@@ -670,6 +670,97 @@ impl Registry {
     }
 }
 
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// Für die Verwaltung auf `/admin` (manage.rs in der Bibliothek): dieselben
+/// Dinge wie die Web-UI, als Schnittstelle.
+impl chordwright_server::Directory for Registry {
+    fn libraries(&self) -> Vec<serde_json::Value> {
+        let line = |id: &str, name: &str, members: usize| {
+            let stats = self.hub.stats(if id.is_empty() { None } else { Some(id) });
+            serde_json::json!({
+                "id": id,
+                "name": name,
+                "songs": stats.as_ref().map(|s| s.songs),
+                "sets": stats.as_ref().map(|s| s.sets),
+                "devices": stats.as_ref().map(|s| s.devices),
+                "members": members,
+            })
+        };
+        let mut out = vec![line("", "Hauptbibliothek", self.members("").len())];
+        for e in self.list() {
+            out.push(line(&e.id, &e.name, e.members.len()));
+        }
+        out
+    }
+
+    fn create_library(&self, name: &str) -> Result<serde_json::Value, String> {
+        let e = self.create(name)?;
+        Ok(serde_json::json!({ "id": e.id, "name": e.name }))
+    }
+
+    fn rename_library(&self, id: &str, name: &str) -> Result<(), String> {
+        self.rename(id, name)
+    }
+
+    fn new_library_token(&self, id: &str) -> Result<String, String> {
+        Registry::new_token(self, id)?;
+        self.library_token(id)
+            .ok_or_else(|| "Diese Bibliothek gibt es nicht.".to_string())
+    }
+
+    fn remove_library(&self, id: &str) -> Result<(), String> {
+        self.remove(id).map(|_| ())
+    }
+
+    fn library_token(&self, id: &str) -> Option<String> {
+        self.list()
+            .into_iter()
+            .find(|e| e.id == id)
+            .map(|e| e.token)
+    }
+
+    fn library_name(&self, id: &str) -> Option<String> {
+        if id.is_empty() {
+            return Some("Hauptbibliothek".into());
+        }
+        self.list().into_iter().find(|e| e.id == id).map(|e| e.name)
+    }
+
+    fn add_member(
+        &self,
+        lib: &str,
+        name: &str,
+        roles: &[String],
+        can: Can,
+        plays: bool,
+        days: u32,
+    ) -> Result<Member, String> {
+        Registry::add_member(self, lib, name, roles, can, plays, days, now())
+    }
+
+    fn edit_member(
+        &self,
+        lib: &str,
+        id: &str,
+        name: &str,
+        roles: &[String],
+        can: Can,
+        plays: bool,
+        ai: Option<u32>,
+    ) -> Result<(), String> {
+        Registry::edit_member(self, lib, id, name, roles, can, plays, ai)
+    }
+
+    fn remove_member(&self, lib: &str, id: &str) -> Result<(), String> {
+        Registry::remove_member(self, lib, id)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
