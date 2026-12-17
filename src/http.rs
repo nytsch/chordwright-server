@@ -523,12 +523,14 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
     }
     if !s.stage_only
         && (method == Method::GET || method == Method::HEAD)
-        && (path == "/datenschutz" || path == "/impressum")
+        && (path == "/datenschutz" || path == "/impressum" || path == "/nutzungshinweise")
     {
         let base = s.id.as_ref().map(|i| format!("/i/{i}")).unwrap_or_default();
         let d = s.legal.get();
         let html = if path == "/datenschutz" {
             crate::legal::privacy(&d, &base)
+        } else if path == "/nutzungshinweise" {
+            crate::legal::terms(&d, &base)
         } else {
             crate::legal::imprint(&d, &base)
         };

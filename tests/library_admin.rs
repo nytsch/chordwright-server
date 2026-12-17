@@ -395,6 +395,9 @@ fn an_administrator_runs_their_library_and_takes_in_musicians() {
     assert!(!page.contains("Anthropic"));
     let (_, page, _) = ask(port, "", "GET", &at("/impressum"), &Value::Null);
     assert!(page.contains("leitung@example.org"));
+    let (status, page, _) = ask(port, "", "GET", &at("/nutzungshinweise"), &Value::Null);
+    assert_eq!(status, 200);
+    assert!(page.contains("mailto:leitung@example.org"));
 
     // The page, and a QR code to hand it on.
     let (status, page, _) = ask(port, "", "GET", &at("/join"), &Value::Null);

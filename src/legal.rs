@@ -122,7 +122,7 @@ const STYLE: &str = "<style>:root{color-scheme:light dark;--bg:#fff;--ink:#1c1c1
 
 fn page(title: &str, base: &str, body: String) -> String {
     format!(
-        "<!doctype html><html lang=\"de\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"robots\" content=\"noindex\"><title>{t} · Chordwright</title>{STYLE}</head><body><main><nav><a href=\"{b}/impressum\">Impressum</a> · <a href=\"{b}/datenschutz\">Datenschutz</a></nav><h1>{t}</h1>{body}</main></body></html>",
+        "<!doctype html><html lang=\"de\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"robots\" content=\"noindex\"><title>{t} · Chordwright</title>{STYLE}</head><body><main><nav><a href=\"{b}/impressum\">Impressum</a> · <a href=\"{b}/datenschutz\">Datenschutz</a> · <a href=\"{b}/nutzungshinweise\">Nutzungshinweise</a></nav><h1>{t}</h1>{body}</main></body></html>",
         t = esc(title),
         b = esc(base)
     )
@@ -211,15 +211,34 @@ pub fn privacy(d: &Data, base: &str) -> String {
     } else {
         b.push_str(&format!(", zuständig ist: {}.</p>", lines(&d.authority)));
     }
-    b.push_str("<h2>8. Urheberrecht</h2><p>Liedtexte, Akkorde und Noten sind in der Regel geschützt. Lege nur Inhalte ab, für die du oder unsere Gruppe die Rechte oder eine Lizenz hat (zum Beispiel CCLI). Eingescannte Noten dürfen nur mit Erlaubnis der Berechtigten vervielfältigt werden. Die Leitung kann Inhalte entfernen und Zugänge sperren.</p>");
+    b.push_str(&format!("<h2>8. Urheberrecht</h2><p>Liedtexte, Akkorde und Noten sind in der Regel geschützt. Lege nur Inhalte ab, für die du oder unsere Gruppe die Rechte oder eine Lizenz hat (zum Beispiel CCLI). Eingescannte Noten dürfen nur mit Erlaubnis der Berechtigten vervielfältigt werden. Die Leitung kann Inhalte entfernen und Zugänge sperren. Näheres steht in den <a href=\"{b}/nutzungshinweise\">Nutzungshinweisen</a>.</p>", b = esc(base)));
     b.push_str("<h2>9. Technik</h2><p>Die Verbindung ist verschlüsselt, jeder Zugang ist eine lange Zufallszeichenfolge und einzeln widerrufbar. Es gibt keine Werbung, keine Tracker und keine Cookies zur Auswertung; die Verwaltung setzt nur ein Cookie für ihre Anmeldung.</p>");
     page("Datenschutz", base, b)
+}
+
+/// Regeln für Inhalte: wer was ablegen und weitergeben darf, und wohin man
+/// Hinweise auf Rechtsverletzungen schickt. Urheberrecht, nicht Datenschutz.
+pub fn terms(d: &Data, base: &str) -> String {
+    if d.name.is_empty() {
+        return page("Nutzungshinweise", base, missing());
+    }
+    let mut b = String::new();
+    b.push_str("<h2>Nur für die Gruppe</h2><p>Dieser Server ist nicht öffentlich. Songs, Texte, Akkorde und Noten sehen nur Mitglieder mit eigenem Zugang. Gib deinen Zugang nicht weiter und gib Inhalte nur an Menschen weiter, die zur Gruppe gehören, für Proben und Auftritte.</p>");
+    b.push_str("<h2>Was du ablegen darfst</h2><p>Liedtexte, Akkorde und Noten sind in der Regel urheberrechtlich geschützt, bis 70 Jahre nach dem Tod der Urheber. Lege nur ab, was du selbst geschrieben hast, was gemeinfrei ist, was eine freie Lizenz hat, oder wofür du oder unsere Gruppe eine Erlaubnis oder Lizenz haben (zum Beispiel CCLI oder ein Vertrag der Kirche mit der VG Musikedition). Eingescannte Noten und Kopien aus Liederbüchern dürfen nur mit Erlaubnis der Berechtigten hierher.</p>");
+    b.push_str("<h2>Verantwortung</h2><p>Wer etwas ablegt, versichert, dass er das darf. Der Betreiber prüft Inhalte nicht vorab, entfernt sie aber, sobald er von einer Rechtsverletzung erfährt.</p>");
+    b.push_str(&format!(
+        "<h2>Hinweise auf Rechtsverletzungen</h2><p>Wenn du meinst, dass hier etwas liegt, das nicht hierher gehört, schreib an <a href=\"mailto:{0}\">{0}</a> mit dem Titel des Songs und deinem Anliegen. Wir prüfen es und entfernen den Inhalt, wenn es berechtigt ist.</p>",
+        esc(&d.email)
+    ));
+    b.push_str("<h2>Leitung</h2><p>Die Leitung kann Inhalte entfernen und Zugänge sperren, wenn sich jemand nicht daran hält.</p>");
+    b.push_str("<p class=\"mute\">Diese Hinweise sind keine Rechtsberatung.</p>");
+    page("Nutzungshinweise", base, b)
 }
 
 /// Das, was unter jeder Seite des Servers verlinkt wird.
 pub fn footer(base: &str) -> String {
     format!(
-        "<p style=\"text-align:center;font:13px system-ui;opacity:.7;margin:24px 0\"><a href=\"{b}/impressum\">Impressum</a> · <a href=\"{b}/datenschutz\">Datenschutz</a></p>",
+        "<p style=\"text-align:center;font:13px system-ui;opacity:.7;margin:24px 0\"><a href=\"{b}/impressum\">Impressum</a> · <a href=\"{b}/datenschutz\">Datenschutz</a> · <a href=\"{b}/nutzungshinweise\">Nutzungshinweise</a></p>",
         b = esc(base)
     )
 }
@@ -247,5 +266,8 @@ mod tests {
         assert!(p.contains("ChurchTools") && p.contains("Anthropic"));
         assert!(p.contains("href=\"/i/x/impressum\""));
         assert!(imprint(&Data::default(), "").contains("noch nicht eingetragen"));
+        let t = terms(&d, "/i/x");
+        assert!(t.contains("mailto:a@b.de") && t.contains("Nur für die Gruppe"));
+        assert!(terms(&Data::default(), "").contains("noch nicht eingetragen"));
     }
 }
