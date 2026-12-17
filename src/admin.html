@@ -551,10 +551,6 @@ $("token").onkeydown = (e) => { if (e.key === "Enter") $("go").click(); };
 $("refresh").onclick = load;
 $("logout").onclick = () => { if (token) call("session", "DELETE").catch(() => {}); token = ""; sessionStorage.removeItem(KEY); $("token").value = ""; $("app").hidden = true; $("login").hidden = false; };
 if (token) load(); else $("login").hidden = false;
-setInterval(() => {
-  const typing = document.activeElement && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName) && $("body").contains(document.activeElement);
-  if (token && !document.hidden && !typing) load();
-}, 30000);
 </script>
 </body>
 </html>
