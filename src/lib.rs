@@ -44,13 +44,17 @@ pub use certs::{ca_pin, ca_pin_of, certificate_names, ensure_own_certificate, Ow
 pub use churchtools::{
     clean_url as clean_churchtools_url, person_name as churchtools_person_name, ChurchTools,
 };
+pub use directory::{set_directory, Directory};
 pub use pairing::new_code as new_pairing_code;
 pub use site::{Files, Site};
 mod describe;
+mod directory;
 mod http;
+mod join;
 mod journal;
 #[doc(hidden)]
 pub mod log;
+mod manage;
 mod messages;
 mod pairing;
 mod proposals;
@@ -677,6 +681,7 @@ impl Hub {
             return Err(format!("{}: already served", root.display()));
         }
         let shared = library_state(
+            Some(id.to_string()),
             root,
             library.token,
             library.backup_every,
@@ -1130,6 +1135,7 @@ fn start(mut o: Options) -> Result<Server, String> {
     };
 
     let shared = library_state(
+        None,
         root.clone(),
         o.token.clone(),
         o.backup_every,
@@ -1245,6 +1251,7 @@ fn start(mut o: Options) -> Result<Server, String> {
 /// What one library needs while it is served, its folder laid out.
 #[allow(clippy::too_many_arguments)]
 fn library_state(
+    id: Option<String>,
     root: PathBuf,
     token: String,
     backup_every: f64,
@@ -1262,6 +1269,8 @@ fn library_state(
     let stage_listeners = listeners.clone();
     Ok(Arc::new(Shared {
         started: util::now_ms(),
+        id,
+        join: join::Join::new(&root),
         token,
         backup_every,
         backup_keep,

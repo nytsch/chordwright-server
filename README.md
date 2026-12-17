@@ -93,6 +93,45 @@ changes, stage rooms). The Home Assistant add-on keeps its list in
 (`share/chordwright-<id>`); removing one there only stops serving it — the
 folder stays, and adding one with the same name brings it back.
 
+## Administrators and invitations
+
+With the add-on or the VPS setup, `/admin` is the one place to run the server
+(`src/admin.html`, `src/manage.rs`):
+
+- **The owner of the server** (the main token) makes libraries
+  (*Bibliotheken*), hands each one's administrator a link
+  `https://host/i/<id>/admin#token=…` — the token sits after the `#`, which a
+  browser never sends — and sees the server itself under *System*: update,
+  restart, log.
+- **An administrator** (the holder of a library's token) opens `/i/<id>/admin`
+  and sees only that library: its band, proposals, changes and backups. They
+  add musicians, invite them with a QR code, and connect Chordwright to the
+  library to manage the songs online. Restart, update, the server's log and
+  the other libraries answer 403 to them.
+- **Invitations:** an administrator switches an invitation on (`POST
+  /api/admin/join`) and hands out `https://host/i/<id>/join#c=<code>` as a QR
+  code. Whoever scans it enters a name and instruments and confirms a short
+  privacy notice and that they only add songs they may; nothing is created
+  until the administrator approves. The new musician's token goes once to the
+  device that asked (`GET /api/join/:id?secret=`); the secret is kept only as a
+  hash. Wrong codes cost time, open requests are limited, and they expire
+  after seven days. A rejected request loses its name at once.
+
+```
+POST   /api/admin/libraries  ← { name }                         → 201 { id, name }   (main token only)
+GET    /api/admin/libraries/:id/access                          → { id, name, token }
+POST   /api/admin/libraries/:id/{rename,token}   DELETE /api/admin/libraries/:id
+GET    /api/admin/members    POST …/members  POST …/members/:id  DELETE …/members/:id
+GET    /api/admin/join       POST …/join ← { enabled?, rotate? }  POST …/join/:id/approve  DELETE …/join/:id
+POST   /api/admin/qr         ← { text }                          → SVG   (the text may carry a token: never in the URL)
+GET    /api/join · POST /api/join ← { code, name, roles?, consent } · GET /api/join/:id?secret=   (public, code-protected)
+```
+
+Where the program reports a directory of libraries (`set_directory`, the
+add-on and the VPS do), these routes exist; for the desktop app and a plain
+server they do not. Templates for the privacy notice an operator needs are in
+[docs/DATENSCHUTZ-BETREIBER.md](docs/DATENSCHUTZ-BETREIBER.md).
+
 ## What the folder looks like
 
 ```

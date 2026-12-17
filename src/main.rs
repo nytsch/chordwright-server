@@ -132,6 +132,7 @@ fn main() {
             o.backup_keep,
             server.hub(),
         ));
+        chordwright_server::set_directory(registry.clone());
         for entry in registry.list() {
             chordwright_server::say!(
                 "Bibliothek „{}“: {} unter /i/{}",
