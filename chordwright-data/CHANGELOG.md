@@ -1,9 +1,14 @@
 # Changelog
 
-## 2.22.1
+## 2.23.1
 
 - Impressum und Datenschutz als Seiten des Servers: `/impressum` und `/datenschutz` (bei weiteren Bibliotheken unter `/i/<id>/…`), ohne Anmeldung lesbar. Der Betreiber bzw. die Leitung trägt Verantwortlichen, Anschrift, E-Mail, Hoster und Aufsichtsbehörde in der Verwaltung ein (Übersicht, `GET/POST /api/admin/legal`) und kreuzt an, ob ChurchTools, KI und Push genutzt werden; der Datenschutztext nennt nur, was zutrifft. Verlinkt von `/admin`, der Beitrittsseite (der Haken führt zum Text) und der Web-UI. Dazu `/nutzungshinweise`: wer Songs, Texte und Akkorde ablegen und weitergeben darf (Urheberrecht, auch für Aufnahmen und Spuren, nur innerhalb der Gruppe) und wohin Hinweise auf Rechtsverletzungen gehen. Die Texte sind ein Entwurf und gehören rechtlich geprüft.
 - Die Seite `/admin` lädt sich nicht mehr alle 30 Sekunden neu; „Aktualisieren“ holt den Stand, und nur während ein Update läuft fragt sie alle 5 Sekunden nach.
+
+## 2.23.0
+
+- Audio aufräumen: Die Verwaltung unter `/admin` hat den Bereich „Audio“. Er listet alle hochgeladenen Aufnahmen mit Größe, Datum und den Liedern, die darauf verweisen; Dateien, auf die kein Lied mehr verweist, sind als „Verwaist“ markiert und lassen sich einzeln oder alle auf einmal löschen. Eine noch benutzte Datei löscht nur, wer es nach Rückfrage ausdrücklich bestätigt.
+- Neu: `GET /api/admin/audio` und `DELETE /api/admin/audio/<id>` (nur der Besitzer; eine benutzte Datei braucht `?force=1`, sonst 409).
 
 ## 2.22.0
 
