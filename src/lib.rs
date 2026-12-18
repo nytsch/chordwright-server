@@ -52,6 +52,7 @@ mod directory;
 mod http;
 mod join;
 mod journal;
+mod legal;
 #[doc(hidden)]
 pub mod log;
 mod manage;
@@ -1271,6 +1272,7 @@ fn library_state(
         started: util::now_ms(),
         id,
         join: join::Join::new(&root),
+        legal: legal::Legal::new(&root),
         token,
         backup_every,
         backup_keep,

@@ -6,6 +6,7 @@
 <meta name="robots" content="noindex">
 <title>Chordwright-Server · Verwaltung</title>
 <style>
+  a { color:var(--ink); }
   :root { --bg:#f6f5f2; --card:#fff; --ink:#1d1d1f; --mute:#6b6b70; --line:#e2e0da; --acc:#c8372d; --ok:#2e7d4f; --warn:#b7791f; --bad:#c8372d; }
   @media (prefers-color-scheme: dark) { :root { --bg:#161617; --card:#212123; --ink:#f2f2f3; --mute:#9a9aa0; --line:#38383b; --ok:#5fc88a; --warn:#e0b15a; --bad:#ff7a70; } }
   * { box-sizing: border-box; }
@@ -74,6 +75,7 @@
     </header>
     <nav id="nav"></nav>
     <div id="body"></div>
+    <p class="mute" style="text-align:center;margin-top:28px"><a href="impressum">Impressum</a> · <a href="datenschutz">Datenschutz</a></p>
   </div>
 </main>
 <script>
@@ -244,6 +246,7 @@ function overview() {
   const list = [];
   const open = pending().length;
   if (open) list.push(todo("warn", `${open} ${open === 1 ? "Vorschlag wartet" : "Vorschläge warten"} auf dich`, button("Ansehen", () => go("lieder"))));
+  if (!st.legalFilled) list.push(todo("warn", "Impressum und Datenschutz sind noch leer", button("Ausfüllen", () => document.getElementById("legal")?.scrollIntoView())));
   if (up.newer) list.push(todo("warn", `Version ${up.latest} ist da`, button("Ansehen", () => go("system"))));
   for (const c of st.security) if (c.level !== "ok") list.push(todo(c.level, c.text));
   if (!list.length) list.push(todo("ok", "Alles in Ordnung, nichts zu tun."));
@@ -256,11 +259,38 @@ function overview() {
   return [
     card("Zu tun", ...list),
     connect,
+    legalCard(),
     card("Auf einen Blick", el("div", { class: "grid" },
       kv(String(st.library.songs), "Lieder"), kv(String(st.library.sets), "Sets"),
       kv(String(st.library.members), "Musiker-Zugänge"), kv(String(st.process.listeners), "offene Verbindungen"),
       kv(last ? when(last.createdAt) : "–", "letzte Sicherung"), kv(String(st.usage.week.requests), "Anfragen, 7 Tage"))),
   ];
+}
+
+function legalCard() {
+  const d = data.legal;
+  const field = (key, label, multi) => {
+    const input = el(multi ? "textarea" : "input", { value: d[key] || "", placeholder: label, rows: multi ? 3 : undefined, maxLength: 300, style: "width:100%;box-sizing:border-box;font:inherit;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:8px 10px;margin:4px 0" });
+    input.setAttribute("aria-label", label);
+    return [input];
+  };
+  const f = { name: field("name", "Wer ist verantwortlich? (Gemeinde, Band, Name)"), address: field("address", "Anschrift", true), email: field("email", "E-Mail"), phone: field("phone", "Telefon (freiwillig)"),
+    hoster: field("hoster", "Hoster, Ort (zum Beispiel „Netcup, Nürnberg“)"), authority: field("authority", "Zuständige Datenschutz-Aufsichtsbehörde", true) };
+  const tick = (key, label) => { const box = el("input", { type: "checkbox", checked: !!d[key], style: "width:auto;min-height:0" }); return [box, el("label", { style: "display:flex;gap:6px;align-items:center" }, box, label)]; };
+  const t = { churchtools: tick("churchtools", "Wir nutzen ChurchTools"), ai: tick("ai", "Wir nutzen die KI-Hilfe über diesen Server"), push: tick("push", "Wir nutzen Push-Mitteilungen") };
+  const save = button("Speichern", null, "primary");
+  save.onclick = () => act(save, async () => {
+    const body = {};
+    for (const [k, [i]] of Object.entries(f)) body[k] = i.value;
+    for (const [k, [b]] of Object.entries(t)) body[k] = b.checked;
+    await mk("legal", body);
+  });
+  const c = card("Impressum und Datenschutz", el("small", { textContent: "Das sehen alle, die dein Impressum oder deinen Datenschutz öffnen, auch ohne Anmeldung. Der Text darunter ist ein Entwurf; lass ihn von jemandem mit rechtlichem Hintergrund prüfen." }),
+    ...Object.values(f).map(([i]) => i), ...Object.values(t).map(([, l]) => l),
+    el("div", { class: "row", style: "align-items:center;flex-wrap:wrap" }, save,
+      el("a", { href: "impressum", target: "_blank", textContent: "Impressum ansehen" }), el("a", { href: "datenschutz", target: "_blank", textContent: "Datenschutz ansehen", style: "margin-left:10px" })));
+  c.id = "legal";
+  return c;
 }
 
 const CAN = { read: "liest", suggest: "schlägt vor", sets: "pflegt Sets", all: "bearbeitet alles", admin: "Leitung" };
@@ -516,12 +546,12 @@ async function load() {
     const st = await call("status");
     const server = st.scope === "server";
     const dir = st.directory;
-    const [up, bk, log, ch, roster, pr, members, join, libs, au] = await Promise.all([
+    const [up, bk, log, ch, roster, pr, members, join, libs, au, legal] = await Promise.all([
       server ? call("update") : { newer: false, current: st.version, job: {} },
       call("backups"), server ? call("log") : { lines: [] }, call("changes"), api("band"), api("proposals"),
-      dir ? call("members") : null, dir ? call("join") : null, dir && server ? call("libraries") : null, call("audio")]);
+      dir ? call("members") : null, dir ? call("join") : null, dir && server ? call("libraries") : null, call("audio"), call("legal")]);
     const scroll = window.scrollY;
-    data = { st, up, bk, log, ch, roster, proposals: pr.proposals, members, join, libs, au };
+    data = { st, up, bk, log, ch, roster, proposals: pr.proposals, members, join, libs, au, legal };
     const job = up.job || {};
     waiting = !!(job.pending || (job.last && job.last.state === "running"));
     $("login").hidden = true; $("app").hidden = false;
@@ -541,10 +571,6 @@ $("token").onkeydown = (e) => { if (e.key === "Enter") $("go").click(); };
 $("refresh").onclick = load;
 $("logout").onclick = () => { if (token) call("session", "DELETE").catch(() => {}); token = ""; sessionStorage.removeItem(KEY); $("token").value = ""; $("app").hidden = true; $("login").hidden = false; };
 if (token) load(); else $("login").hidden = false;
-setInterval(() => {
-  const typing = document.activeElement && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName) && $("body").contains(document.activeElement);
-  if (token && !document.hidden && !typing) load();
-}, 30000);
 </script>
 </body>
 </html>

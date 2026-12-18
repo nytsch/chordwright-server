@@ -366,6 +366,39 @@ fn an_administrator_runs_their_library_and_takes_in_musicians() {
         "only once"
     );
 
+    // Imprint and privacy notice: empty at first, public once the leader fills them in.
+    let (status, page, _) = ask(port, "", "GET", &at("/impressum"), &Value::Null);
+    assert_eq!(status, 200);
+    assert!(page.contains("noch nicht eingetragen"));
+    assert_eq!(
+        ask(
+            port,
+            lea,
+            "POST",
+            &at("/api/admin/legal"),
+            &json!({ "name": "x" })
+        )
+        .0,
+        403,
+        "a musician cannot edit it"
+    );
+    let (status, _, _) = ask(
+        port,
+        &lib_token,
+        "POST",
+        &at("/api/admin/legal"),
+        &json!({ "name": "Gemeinde <Nord>", "address": "Weg 1\n12345 Ort", "email": "leitung@example.org", "churchtools": true }),
+    );
+    assert_eq!(status, 200);
+    let (_, page, _) = ask(port, "", "GET", &at("/datenschutz"), &Value::Null);
+    assert!(page.contains("Gemeinde &lt;Nord&gt;") && page.contains("ChurchTools"));
+    assert!(!page.contains("Anthropic"));
+    let (_, page, _) = ask(port, "", "GET", &at("/impressum"), &Value::Null);
+    assert!(page.contains("leitung@example.org"));
+    let (status, page, _) = ask(port, "", "GET", &at("/nutzungshinweise"), &Value::Null);
+    assert_eq!(status, 200);
+    assert!(page.contains("mailto:leitung@example.org"));
+
     // The page, and a QR code to hand it on.
     let (status, page, _) = ask(port, "", "GET", &at("/join"), &Value::Null);
     assert_eq!(status, 200);
