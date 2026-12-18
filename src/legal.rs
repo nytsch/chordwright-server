@@ -225,6 +225,7 @@ pub fn terms(d: &Data, base: &str) -> String {
     let mut b = String::new();
     b.push_str("<h2>Nur für die Gruppe</h2><p>Dieser Server ist nicht öffentlich. Songs, Texte, Akkorde und Noten sehen nur Mitglieder mit eigenem Zugang. Gib deinen Zugang nicht weiter und gib Inhalte nur an Menschen weiter, die zur Gruppe gehören, für Proben und Auftritte.</p>");
     b.push_str("<h2>Was du ablegen darfst</h2><p>Liedtexte, Akkorde und Noten sind in der Regel urheberrechtlich geschützt, bis 70 Jahre nach dem Tod der Urheber. Lege nur ab, was du selbst geschrieben hast, was gemeinfrei ist, was eine freie Lizenz hat, oder wofür du oder unsere Gruppe eine Erlaubnis oder Lizenz haben (zum Beispiel CCLI oder ein Vertrag der Kirche mit der VG Musikedition). Eingescannte Noten und Kopien aus Liederbüchern dürfen nur mit Erlaubnis der Berechtigten hierher.</p>");
+    b.push_str("<h2>Aufnahmen und Spuren</h2><p>Für Aufnahmen und einzelne Spuren (Stems, Multitracks) gilt dasselbe, und es kommen Rechte der Musiker und der Hersteller dazu. Lege nur eigene Aufnahmen ab, bei denen alle Mitwirkenden einverstanden sind, oder Aufnahmen, die du ablegen darfst. Gekaufte oder heruntergeladene Multitracks haben oft eigene Bedingungen, die das Teilen ausschließen: Lies sie, bevor du sie hierher lädst. Auch bei eigenen Aufnahmen fremder Lieder brauchst du dafür eine Erlaubnis oder Lizenz. Gib Aufnahmen nicht außerhalb der Gruppe weiter.</p>");
     b.push_str("<h2>Verantwortung</h2><p>Wer etwas ablegt, versichert, dass er das darf. Der Betreiber prüft Inhalte nicht vorab, entfernt sie aber, sobald er von einer Rechtsverletzung erfährt.</p>");
     b.push_str(&format!(
         "<h2>Hinweise auf Rechtsverletzungen</h2><p>Wenn du meinst, dass hier etwas liegt, das nicht hierher gehört, schreib an <a href=\"mailto:{0}\">{0}</a> mit dem Titel des Songs und deinem Anliegen. Wir prüfen es und entfernen den Inhalt, wenn es berechtigt ist.</p>",
@@ -268,6 +269,7 @@ mod tests {
         assert!(imprint(&Data::default(), "").contains("noch nicht eingetragen"));
         let t = terms(&d, "/i/x");
         assert!(t.contains("mailto:a@b.de") && t.contains("Nur für die Gruppe"));
+        assert!(t.contains("Aufnahmen und Spuren"));
         assert!(terms(&Data::default(), "").contains("noch nicht eingetragen"));
     }
 }
