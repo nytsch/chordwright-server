@@ -91,6 +91,31 @@ fn only_the_owner_reads_the_admin_calls() {
     );
     assert_eq!(get(port, "lea-token", "/api/admin/backups").0, "403");
 
+    // Recordings: listed, and an orphan can be deleted by the owner only.
+    let id = format!("{}.m4a", "c".repeat(64));
+    std::fs::create_dir_all(dir.join("audio")).unwrap();
+    std::fs::write(dir.join("audio").join(&id), b"abcd").unwrap();
+    let (status, _, audio) = get(port, OWNER, "/api/admin/audio");
+    assert_eq!(status, "200");
+    assert_eq!(audio["files"][0]["id"], id.as_str());
+    assert_eq!(audio["files"][0]["orphan"], true);
+    assert_eq!(get(port, "lea-token", "/api/admin/audio").0, "403");
+    assert_eq!(
+        ask(
+            port,
+            "DELETE",
+            "lea-token",
+            &format!("/api/admin/audio/{id}")
+        )
+        .0,
+        "403"
+    );
+    assert_eq!(
+        ask(port, "DELETE", OWNER, &format!("/api/admin/audio/{id}")).0,
+        "200"
+    );
+    assert!(!dir.join("audio").join(&id).exists());
+
     // The log: kept lines, the owner's token blotted out; the change journal.
     assert_eq!(get(port, "wrong", "/api/admin/status").0, "401");
     let (status, _, log) = get(port, OWNER, "/api/admin/log");

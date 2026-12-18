@@ -8,6 +8,7 @@
 //!   GET  /api/admin/update   → { current, latest, newer, url } (fragt GitHub)
 //!   GET  /api/admin/log      → { lines: [{ at, error, text }] } (?limit=, höchstens 1000; Tokens geschwärzt)
 //!   GET  /api/admin/changes  → { changes } wie /api/changes (?limit=, höchstens 500)
+//!   GET  /api/admin/audio, DELETE /api/admin/audio/<id>[?force=1] → audio.rs
 //!   …    /api/admin/backups… → dieselben Wege wie /api/backups, dazu /<id>/zip
 //!   POST   /api/admin/restart → 202, dann beendet sich das Programm; Docker startet es neu
 //!   POST   /api/admin/session → Cookie für /admin/panel/ (nur wo es die Web-UI gibt)
