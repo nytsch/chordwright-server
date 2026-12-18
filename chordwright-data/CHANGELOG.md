@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.23.0
+
+- Audio aufräumen: Die Verwaltung unter `/admin` hat den Bereich „Audio“. Er listet alle hochgeladenen Aufnahmen mit Größe, Datum und den Liedern, die darauf verweisen; Dateien, auf die kein Lied mehr verweist, sind als „Verwaist“ markiert und lassen sich einzeln oder alle auf einmal löschen. Eine noch benutzte Datei löscht nur, wer es nach Rückfrage ausdrücklich bestätigt.
+- Neu: `GET /api/admin/audio` und `DELETE /api/admin/audio/<id>` (nur der Besitzer; eine benutzte Datei braucht `?force=1`, sonst 409).
+
 ## 2.22.0
 
 - Neue Verwaltung unter `/admin` in sechs Bereichen: Übersicht (was zu tun ist, Zugang zum Verbinden der App), Bibliotheken, Band, Lieder (Vorschläge übernehmen oder ablehnen, letzte Änderungen), Sicherungen und System. Das alte Panel bleibt unter `/admin/panel/` für KI-Schlüssel, ChurchTools und feinere Rechte.

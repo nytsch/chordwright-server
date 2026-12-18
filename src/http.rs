@@ -692,6 +692,20 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
             }
             return backups(&s, req, &parts[3..]).await;
         }
+        // The recordings: what lies in audio/, and clearing it out.
+        Some("admin") if part(2) == Some("audio") => {
+            if access != Access::Owner || s.token.is_empty() || given != s.token {
+                return error(403, "owner only");
+            }
+            return match (method.clone(), parts.len()) {
+                (Method::GET, 3) => send(200, crate::audio::list(&s.root, &s.store)),
+                (Method::DELETE, 4) => {
+                    crate::audio::remove(&s.root, &s.store, &parts[3], param("force").is_some())
+                }
+                (_, 3 | 4) => error(405, "method not allowed"),
+                _ => error(404, "not found"),
+            };
+        }
         Some("admin") if part(2) == Some("session") && parts.len() == 3 => {
             if access != Access::Owner || s.token.is_empty() || given != s.token {
                 return error(403, "owner only");

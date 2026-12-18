@@ -151,6 +151,26 @@ function backupsCard(bk, l) {
 }
 
 const ACTION = { write: "änderte", remove: "löschte", file: "Datei von Hand:", restore: "holte zurück:" };
+function audioCard(au) {
+  const list = el("div", { id: "audio" });
+  const n = au.files.length, orphans = au.files.filter((f) => f.orphan);
+  list.append(el("p", { textContent: n ? `${n} Dateien · ${bytes(au.bytes)}, davon verwaist (kein Lied verweist darauf): ${orphans.length} · ${bytes(au.orphanBytes)}. Audio steckt nicht in den Sicherungen.` : "Keine Audiodateien." }));
+  if (orphans.length) {
+    const all = el("button", { class: "quiet danger", textContent: `Alle verwaisten löschen (${orphans.length})` });
+    all.onclick = () => confirm(`${orphans.length} verwaiste Dateien (${bytes(au.orphanBytes)}) endgültig löschen?`) && act(all, async () => { for (const f of orphans) await call(`audio/${encodeURIComponent(f.id)}`, "DELETE"); });
+    list.append(el("div", { class: "row", style: "margin:0 0 8px" }, all));
+  }
+  for (const f of au.files) {
+    const del = el("button", { class: "quiet danger", textContent: "Löschen" });
+    const used = f.usedBy.join(", ");
+    del.onclick = () => confirm(f.orphan ? `${f.id} (${bytes(f.size)}) löschen?` : `${f.id} wird noch benutzt von: ${used}. Trotzdem löschen? Der Ablauf dort spielt dann nichts mehr.`) && act(del, () => call(`audio/${encodeURIComponent(f.id)}${f.orphan ? "" : "?force=1"}`, "DELETE"));
+    list.append(el("div", { class: "bk" },
+      el("div", { class: "what" }, el("b", { textContent: f.orphan ? "Verwaist" : used }),
+        el("small", { textContent: `${f.id.slice(0, 12)}…${f.id.slice(64)} · ${bytes(f.size)} · ${when(new Date(f.modifiedAt).toISOString())}` })),
+      del));
+  }
+  return card(`Audio · ${n}`, list);
+}
 function detailText(d) {
   const at = (x) => x.in ? ` (${x.in})` : "";
   switch (d.kind) {
@@ -185,7 +205,7 @@ function logCard(log) {
 
 const pages = () => [["uebersicht", "Übersicht"],
   ...(data.st.scope === "server" && data.st.directory ? [["bibliotheken", "Bibliotheken"]] : []),
-  ["band", "Band"], ["lieder", "Lieder"], ["sicherungen", "Sicherungen"],
+  ["band", "Band"], ["lieder", "Lieder"], ["sicherungen", "Sicherungen"], ["audio", "Audio"],
   ...(data.st.scope === "server" ? [["system", "System"]] : [])];
 let data = null;
 // What was just made and must stay on screen until it is closed: an access, an administrator's link.
@@ -485,7 +505,7 @@ function render() {
     if (id === "lieder" && pending().length) b.append(el("span", { class: "count", textContent: String(pending().length) }));
     return b;
   }));
-  const view = { uebersicht: overview, bibliotheken: libraries, band, lieder: songs, sicherungen: () => [backupsCard(data.bk, data.st.library)], system }[at];
+  const view = { uebersicht: overview, bibliotheken: libraries, band, lieder: songs, sicherungen: () => [backupsCard(data.bk, data.st.library)], audio: () => [audioCard(data.au)], system }[at];
   $("body").replaceChildren(...view());
 }
 addEventListener("hashchange", () => { render(); window.scrollTo(0, 0); });
@@ -496,12 +516,12 @@ async function load() {
     const st = await call("status");
     const server = st.scope === "server";
     const dir = st.directory;
-    const [up, bk, log, ch, roster, pr, members, join, libs] = await Promise.all([
+    const [up, bk, log, ch, roster, pr, members, join, libs, au] = await Promise.all([
       server ? call("update") : { newer: false, current: st.version, job: {} },
       call("backups"), server ? call("log") : { lines: [] }, call("changes"), api("band"), api("proposals"),
-      dir ? call("members") : null, dir ? call("join") : null, dir && server ? call("libraries") : null]);
+      dir ? call("members") : null, dir ? call("join") : null, dir && server ? call("libraries") : null, call("audio")]);
     const scroll = window.scrollY;
-    data = { st, up, bk, log, ch, roster, proposals: pr.proposals, members, join, libs };
+    data = { st, up, bk, log, ch, roster, proposals: pr.proposals, members, join, libs, au };
     const job = up.job || {};
     waiting = !!(job.pending || (job.last && job.last.state === "running"));
     $("login").hidden = true; $("app").hidden = false;

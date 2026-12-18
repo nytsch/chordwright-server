@@ -12,6 +12,10 @@
 //! - `GET`/`HEAD /api/audio/<id>`: anyone with access, `?token=` works for an
 //!   audio element; `Range` is honoured, as players seek with it.
 //!
+//! - Admin (owner only, `/api/admin/audio`): `GET` lists the files with size,
+//!   date and the songs that point at them (none: orphaned); `DELETE
+//!   /<id>` removes one — a file still in use only with `?force=1`.
+//!
 //! Not part of the backups: they hold records, and a stem set is gigabytes.
 
 use std::convert::Infallible;
@@ -79,6 +83,123 @@ pub fn valid_id(id: &str) -> Option<(&str, &'static str)> {
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Every file in `audio/` with what points at it, newest first. A file counts
+/// as used when a record of either database holds its address; the names are
+/// the songs (or, for a record that is no song map, the record) that hold it.
+pub fn list(root: &Path, store: &crate::store::Store) -> serde_json::Value {
+    let mut files: Vec<(String, u64, i64)> = Vec::new();
+    if let Ok(dir) = fs::read_dir(root.join(DIR)) {
+        for entry in dir.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if valid_id(&name).is_none() {
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else { continue };
+            let at = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_millis() as i64);
+            files.push((name, meta.len(), at));
+        }
+    }
+    files.sort_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(&b.0)));
+    let ids: Vec<&str> = files.iter().map(|f| f.0.as_str()).collect();
+    let used = references(store, &ids);
+    let total: u64 = files.iter().map(|f| f.1).sum();
+    let orphans: u64 = files
+        .iter()
+        .filter(|f| used.get(&f.0).is_none_or(Vec::is_empty))
+        .map(|f| f.1)
+        .sum();
+    let list: Vec<serde_json::Value> = files
+        .iter()
+        .map(|(id, size, at)| {
+            let by = used.get(id).cloned().unwrap_or_default();
+            json!({
+                "id": id,
+                "href": format!("/api/audio/{id}"),
+                "size": size,
+                "modifiedAt": at,
+                "usedBy": by,
+                "orphan": by.is_empty(),
+            })
+        })
+        .collect();
+    json!({ "files": list, "bytes": total, "orphanBytes": orphans })
+}
+
+/// Which names hold each of `ids`.
+fn references(
+    store: &crate::store::Store,
+    ids: &[&str],
+) -> std::collections::HashMap<String, Vec<String>> {
+    let mut used: std::collections::HashMap<String, Vec<String>> = Default::default();
+    if ids.is_empty() {
+        return used;
+    }
+    let titles = store.song_titles();
+    for db in crate::store::DATABASES {
+        let (records, _) = store.read_all_versioned(db);
+        for (key, value) in &records {
+            let Some(text) = value.as_str() else { continue };
+            if !ids.iter().any(|id| text.contains(id)) {
+                continue;
+            }
+            // A record that maps song ids to settings: name each song.
+            let parsed: Option<serde_json::Value> = serde_json::from_str(text).ok();
+            let map = parsed.as_ref().and_then(|v| {
+                let v = v.get("data").unwrap_or(v);
+                v.as_object().cloned()
+            });
+            let mut hits: Vec<(String, String)> = Vec::new();
+            match map {
+                Some(map) if db == "user" => {
+                    for (entry, v) in &map {
+                        let blob = v.to_string();
+                        let name = titles.get(entry).cloned().unwrap_or_else(|| entry.clone());
+                        for id in ids.iter().filter(|id| blob.contains(*id)) {
+                            hits.push((id.to_string(), name.clone()));
+                        }
+                    }
+                }
+                _ => {
+                    let name = store.label(db, key);
+                    for id in ids.iter().filter(|id| text.contains(*id)) {
+                        hits.push((id.to_string(), name.clone()));
+                    }
+                }
+            }
+            for (id, name) in hits {
+                let names = used.entry(id).or_default();
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+        }
+    }
+    used
+}
+
+/// `DELETE /api/admin/audio/<id>[?force=1]`.
+pub fn remove(root: &Path, store: &crate::store::Store, id: &str, force: bool) -> Response<Body> {
+    if valid_id(id).is_none() {
+        return error(404, "not found");
+    }
+    let path = root.join(DIR).join(id);
+    let Ok(size) = fs::metadata(&path).map(|m| m.len()) else {
+        return error(404, "not found");
+    };
+    let by = references(store, &[id]).remove(id).unwrap_or_default();
+    if !by.is_empty() && !force {
+        return send(409, json!({ "error": "in use", "usedBy": by }));
+    }
+    match fs::remove_file(&path) {
+        Ok(()) => send(200, json!({ "id": id, "freed": size, "wasUsedBy": by })),
+        Err(e) => error(500, &e.to_string()),
+    }
 }
 
 /// `/api/audio[/<id>]`.
@@ -348,6 +469,39 @@ mod tests {
         assert!(valid_id(&format!("{}.m4a", "A".repeat(64))).is_none());
         assert!(valid_id("../../user/settings.json").is_none());
         assert!(valid_id(&format!("{}.m4a", "a".repeat(63))).is_none());
+    }
+
+    #[test]
+    fn listing_finds_orphans_and_deleting_guards_use() {
+        let dir = std::env::temp_dir().join(format!("cw-audio-unit-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = crate::store::Store::new(&dir);
+        store.ensure_layout().unwrap();
+        fs::create_dir_all(dir.join(DIR)).unwrap();
+        let used = format!("{}.m4a", "a".repeat(64));
+        let lost = format!("{}.mp3", "b".repeat(64));
+        fs::write(dir.join(DIR).join(&used), b"1234").unwrap();
+        fs::write(dir.join(DIR).join(&lost), b"12").unwrap();
+        fs::write(dir.join(DIR).join("notes.txt"), b"x").unwrap();
+        let cue = format!(r#"{{"s1":{{"cues":[{{"href":"/api/audio/{used}"}}]}}}}"#);
+        store
+            .write("user", "songSettings", &cue, crate::store::Expect::Any)
+            .unwrap();
+        let got = list(&dir, &store);
+        let files = got["files"].as_array().unwrap();
+        assert_eq!(files.len(), 2);
+        let find = |id: &str| files.iter().find(|f| f["id"] == id).unwrap().clone();
+        assert_eq!(find(&used)["orphan"], false);
+        assert_eq!(find(&used)["usedBy"][0], "s1");
+        assert_eq!(find(&lost)["orphan"], true);
+        assert_eq!(got["orphanBytes"], 2);
+        assert_eq!(remove(&dir, &store, &used, false).status(), 409);
+        assert!(dir.join(DIR).join(&used).exists());
+        assert_eq!(remove(&dir, &store, &lost, false).status(), 200);
+        assert_eq!(remove(&dir, &store, &lost, false).status(), 404);
+        assert_eq!(remove(&dir, &store, &used, true).status(), 200);
+        assert_eq!(remove(&dir, &store, "../x", true).status(), 404);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
