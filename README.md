@@ -95,6 +95,11 @@ folder stays, and adding one with the same name brings it back.
 
 ## Administrators and invitations
 
+With `CHORDWRIGHT_FEEDBACK_TOKEN` set, `/admin` also shows the *Postfach*: the
+feedback collected by the Chordwright feedback service, passed through, never
+stored (`GET /api/admin/feedback`, `POST`/`DELETE …/:id`, main owner only). Only
+the operator of that service has the token.
+
 With the add-on or the VPS setup, `/admin` is the one place to run the server
 (`src/admin.html`, `src/manage.rs`):
 
