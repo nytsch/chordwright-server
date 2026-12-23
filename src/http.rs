@@ -767,6 +767,33 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
                 _ => error(405, "method not allowed"),
             };
         }
+        // The feedback inbox: only for the owner of the server itself.
+        Some("admin") if part(2) == Some("feedback") => {
+            if access != Access::Owner || s.token.is_empty() || given != s.token || s.id.is_some() {
+                return error(403, "owner of the server only");
+            }
+            let id = match parts.len() {
+                3 => None,
+                4 => match parts[3].parse::<u32>() {
+                    Ok(id) => Some(id),
+                    Err(_) => return error(404, "not found"),
+                },
+                _ => return error(404, "not found"),
+            };
+            let allowed = match id {
+                None => method == Method::GET,
+                Some(_) => method == Method::POST || method == Method::DELETE,
+            };
+            if !allowed {
+                return error(405, "method not allowed");
+            }
+            let limited = http_body_util::Limited::new(req.into_body(), 16 << 10);
+            let Ok(body) = limited.collect().await else {
+                return error(413, "too large");
+            };
+            let (code, answer) = crate::feedback::forward(method, id, body.to_bytes()).await;
+            return send(code, answer);
+        }
         // Libraries and the band: for whoever holds this library's token.
         Some("admin")
             if matches!(
@@ -819,6 +846,7 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
                     st["restartable"] = json!(crate::admin::restartable() && s.id.is_none());
                     st["scope"] = json!(if s.id.is_some() { "library" } else { "server" });
                     st["libraryId"] = json!(s.id);
+                    st["feedback"] = json!(s.id.is_none() && crate::feedback::configured());
                     st["legalFilled"] = json!(s.legal.is_filled());
                     st["libraryName"] = json!(s
                         .id

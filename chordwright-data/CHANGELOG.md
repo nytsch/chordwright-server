@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.24.0
+
+- Postfach in `/admin`: Rückmeldungen aus App und Webseite lesen, freigeben, öffentlich beantworten und löschen. Der Server speichert nichts davon, er fragt den Feedback-Dienst. Aus, solange `CHORDWRIGHT_FEEDBACK_TOKEN` nicht gesetzt ist (nur für den Betreiber des Dienstes, auf dem VPS in `.env`), und nur für den Besitzer des Servers.
+- Neu: `GET /api/admin/feedback`, `POST` und `DELETE /api/admin/feedback/<id>`.
+
 ## 2.23.1
 
 - Impressum und Datenschutz als Seiten des Servers: `/impressum` und `/datenschutz` (bei weiteren Bibliotheken unter `/i/<id>/…`), ohne Anmeldung lesbar. Der Betreiber bzw. die Leitung trägt Verantwortlichen, Anschrift, E-Mail, Hoster und Aufsichtsbehörde in der Verwaltung ein (Übersicht, `GET/POST /api/admin/legal`) und kreuzt an, ob ChurchTools, KI und Push genutzt werden; der Datenschutztext nennt nur, was zutrifft. Verlinkt von `/admin`, der Beitrittsseite (der Haken führt zum Text) und der Web-UI. Dazu `/nutzungshinweise`: wer Songs, Texte und Akkorde ablegen und weitergeben darf (Urheberrecht, auch für Aufnahmen und Spuren, nur innerhalb der Gruppe) und wohin Hinweise auf Rechtsverletzungen gehen. Die Texte sind ein Entwurf und gehören rechtlich geprüft.

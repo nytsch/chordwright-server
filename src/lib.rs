@@ -49,6 +49,7 @@ pub use pairing::new_code as new_pairing_code;
 pub use site::{Files, Site};
 mod describe;
 mod directory;
+mod feedback;
 mod http;
 mod join;
 mod journal;

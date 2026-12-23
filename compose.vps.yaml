@@ -39,6 +39,10 @@ services:
     # durch, nach der Anmeldung auf /admin; sie selbst antwortet nur 127.0.0.1.
     environment:
       ADDON_INGRESS_PORT: "8099"
+      # Postfach in /admin für die Rückmeldungen des Feedback-Dienstes. Ohne
+      # CHORDWRIGHT_FEEDBACK_TOKEN in .env gibt es den Reiter nicht.
+      CHORDWRIGHT_FEEDBACK_TOKEN: "${CHORDWRIGHT_FEEDBACK_TOKEN:-}"
+      CHORDWRIGHT_FEEDBACK_URL: "${CHORDWRIGHT_FEEDBACK_URL:-}"
     configs:
       - source: chordwright-options
         target: /state/options.json
