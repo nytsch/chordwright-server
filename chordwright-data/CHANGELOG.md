@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.25.0
+
+- Reiter „KI“ in `/admin`: API-Schlüssel, Zugangspasswort (auch ganz aus), Limits je Gerät und für alle zusammen und die Nutzung des KI-Modus. Der Server speichert nichts davon, er fragt den KI-Dienst. Aus, solange `CHORDWRIGHT_AI_TOKEN` nicht gesetzt ist (nur für den Betreiber des Dienstes, auf dem VPS in `.env`), und nur für den Besitzer des Servers.
+- Neu: `GET` und `POST /api/admin/ai`.
+
 ## 2.24.0
 
 - Postfach in `/admin`: Rückmeldungen aus App und Webseite lesen, freigeben, öffentlich beantworten und löschen. Der Server speichert nichts davon, er fragt den Feedback-Dienst. Aus, solange `CHORDWRIGHT_FEEDBACK_TOKEN` nicht gesetzt ist (nur für den Betreiber des Dienstes, auf dem VPS in `.env`), und nur für den Besitzer des Servers.
