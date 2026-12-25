@@ -27,8 +27,17 @@ fn env(name: &str) -> Option<String> {
 /// Address and token of the service; None leaves the inbox off. The token
 /// only ever leaves over https, or to this machine.
 fn config() -> Option<(String, String)> {
-    let token = env("CHORDWRIGHT_FEEDBACK_TOKEN")?;
-    let url = env("CHORDWRIGHT_FEEDBACK_URL").unwrap_or_else(|| SERVICE.into());
+    service(
+        "CHORDWRIGHT_FEEDBACK_TOKEN",
+        "CHORDWRIGHT_FEEDBACK_URL",
+        SERVICE,
+    )
+}
+
+/// Address and token of one of the operator's services, from the environment.
+pub(crate) fn service(token: &str, url: &str, default: &str) -> Option<(String, String)> {
+    let token = env(token)?;
+    let url = env(url).unwrap_or_else(|| default.into());
     let (tls, host, ..) = crate::outbound::endpoint_of(&url).ok()?;
     (tls || host == "127.0.0.1" || host == "localhost").then_some((url, token))
 }

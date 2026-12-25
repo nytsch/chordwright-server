@@ -1,6 +1,7 @@
 //! The feedback inbox hands the owner's calls on to the service, with the
 //! service's token, and is absent without one. One test: the settings are
-//! environment variables of the whole process.
+//! environment variables of the whole process. The AI settings work the same
+//! way, with variables of their own.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -132,4 +133,37 @@ fn the_inbox_forwards_for_the_owner_only() {
 
     drop(server);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_ai_settings_are_passed_on_for_the_owner_only() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let status = Arc::new(Mutex::new(200));
+    let upstream = service(seen.clone(), status.clone());
+    let dir = std::env::temp_dir().join(format!("cw-ai-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let server = Server::start(Options {
+        dir: dir.clone(),
+        token: OWNER.into(),
+        port: 0,
+        ..Options::default()
+    })
+    .unwrap();
+    let port = server.ready().port;
+
+    assert_eq!(ask(port, "GET", OWNER, "/api/admin/ai", "").0, 404);
+    std::env::set_var("CHORDWRIGHT_AI_TOKEN", "ai-secret");
+    std::env::set_var("CHORDWRIGHT_AI_URL", format!("http://127.0.0.1:{upstream}"));
+    assert!(ask(port, "GET", OWNER, "/api/admin/status", "")
+        .1
+        .contains(r#""ai":true"#));
+    assert_eq!(ask(port, "GET", "wrong", "/api/admin/ai", "").0, 401);
+    assert!(seen.lock().unwrap().is_empty());
+    let change = r#"{"passwordRequired":false}"#;
+    assert_eq!(ask(port, "POST", OWNER, "/api/admin/ai", change).0, 200);
+    let sent = seen.lock().unwrap().last().unwrap().clone();
+    assert!(format!("{sent:?}").contains("Bearer ai-secret"));
+    assert!(format!("{sent:?}").contains("passwordRequired"));
+    *status.lock().unwrap() = 401;
+    assert_eq!(ask(port, "GET", OWNER, "/api/admin/ai", "").0, 502);
 }
