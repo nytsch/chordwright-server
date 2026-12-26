@@ -100,6 +100,10 @@ feedback collected by the Chordwright feedback service, passed through, never
 stored (`GET /api/admin/feedback`, `POST`/`DELETE …/:id`, main owner only). Only
 the operator of that service has the token.
 
+With `CHORDWRIGHT_AI_TOKEN` set, it shows *KI*: the API key, the access
+password (or none), the limits and the usage of the song-writing AI service
+(`GET`/`POST /api/admin/ai`, main owner only, passed through and never stored).
+
 With the add-on or the VPS setup, `/admin` is the one place to run the server
 (`src/admin.html`, `src/manage.rs`):
 

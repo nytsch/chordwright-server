@@ -208,7 +208,7 @@ function logCard(log) {
 const pages = () => [["uebersicht", "Übersicht"],
   ...(data.st.scope === "server" && data.st.directory ? [["bibliotheken", "Bibliotheken"]] : []),
   ["band", "Band"], ["lieder", "Lieder"],
-  ...(data.st.feedback ? [["postfach", "Postfach"]] : []), ["sicherungen", "Sicherungen"], ["audio", "Audio"],
+  ...(data.st.feedback ? [["postfach", "Postfach"]] : []), ...(data.st.ai ? [["ki", "KI"]] : []), ["sicherungen", "Sicherungen"], ["audio", "Audio"],
   ...(data.st.scope === "server" ? [["system", "System"]] : [])];
 let data = null;
 // What was just made and must stay on screen until it is closed: an access, an administrator's link.
@@ -511,6 +511,61 @@ function inbox() {
   return [tabs, ...(rows.length ? rows.map(feedbackRow) : [card("Postfach", el("p", { textContent: inboxFilter === "open" ? "Nichts Offenes." : "Nichts hier." }))])];
 }
 
+const FIELD = "width:100%;box-sizing:border-box;font:inherit;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:8px 10px;margin:4px 0";
+const AI_ERRORS = { apiKey: "Das ist kein Anthropic-Schlüssel (sk-ant-…).", password: "Das Passwort braucht mindestens 6 Zeichen.", limitResearch: "Limits sind ganze Zahlen von 0 bis 1000.", limitText: "Limits sind ganze Zahlen von 0 bis 1000.", limitDay: "Limits sind ganze Zahlen von 0 bis 1000." };
+// Stores a change at the AI service; a refused field comes back as a sentence.
+const aiSave = (b, body) => act(b, async () => {
+  try { await api("admin/ai", "POST", body); } catch (e) { throw new Error(AI_ERRORS[e.message] || e.message); }
+});
+function aiPage() {
+  if (data.ai.error) return [card("KI-Modus", el("p", { class: "err", textContent: data.ai.error }))];
+  const { settings: s, usage: u } = data.ai;
+  const money = (n) => "$" + n.toFixed(2);
+  const number = (n) => n.toLocaleString("de-DE");
+  const usage = card("Nutzung", el("div", { class: "grid" },
+    kv(String(u.today.songs), "Lieder heute"), kv(money(u.today.cost), "geschätzt heute"),
+    kv(String(u.month.songs), "Lieder, 30 Tage"), kv(money(u.month.cost), "geschätzt, 30 Tage"),
+    kv(number(u.month.input + u.month.cache_read + u.month.cache_write) + " / " + number(u.month.output), "Tokens rein / raus, 30 Tage"), kv(number(u.month.searches), "Websuchen, 30 Tage"),
+    kv(String(u.month.failed), "fehlgeschlagen, 30 Tage")),
+    ...(u.days.length ? u.days.map((d) => el("div", { class: "bk" },
+      el("div", { class: "what" }, el("b", { textContent: new Date(d.day).toLocaleDateString("de-DE") }),
+        el("small", { textContent: `${d.songs} ${d.songs === 1 ? "Lied" : "Lieder"}${d.failed ? ` · ${d.failed} fehlgeschlagen` : ""} · ${money(d.cost)}` })))) : [el("p", { textContent: "Noch nichts." })]),
+    el("small", { textContent: "Die Kosten sind aus Tokens und Suchen nach Listenpreis geschätzt; verbindlich ist die Anthropic Console." }));
+
+  const key = el("input", { type: "password", placeholder: "Neuer Schlüssel sk-ant-…", autocomplete: "off", style: FIELD });
+  key.setAttribute("aria-label", "Neuer API-Schlüssel");
+  const keySave = button("Schlüssel speichern", null, "primary");
+  keySave.onclick = () => key.value.trim() ? aiSave(keySave, { apiKey: key.value.trim() }) : key.focus();
+  const keyBack = button("Zurück zum Schlüssel aus Cloudflare", null, "quiet danger");
+  keyBack.onclick = () => confirm("Den hier gespeicherten Schlüssel löschen?") && aiSave(keyBack, { apiKey: "" });
+  const keyText = { admin: `Hier gespeichert (${s.keyHint})`, secret: `Secret im Cloudflare-Worker (${s.keyHint})`, none: "Kein Schlüssel hinterlegt" }[s.keySource];
+  const keyCard = card("API-Schlüssel", el("p", { textContent: keyText }),
+    s.keyUnreadable ? el("p", { class: "err", textContent: "Der gespeicherte Schlüssel lässt sich nicht mehr öffnen (ADMIN_TOKEN geändert?). Bitte neu eintragen." }) : "",
+    key, el("div", { class: "row", style: "flex-wrap:wrap" }, keySave, s.keySource === "admin" ? keyBack : ""));
+
+  const toggle = button(s.passwordRequired ? "Passwortpflicht ausschalten" : "Passwortpflicht einschalten", null, s.passwordRequired ? "quiet danger" : "primary");
+  toggle.onclick = () => (!s.passwordRequired || confirm(`Ohne Passwort kann jeder im Netz Lieder auf deine Kosten anlegen, bis zu ${s.limitDay} am Tag. Ausschalten?`)) && aiSave(toggle, { passwordRequired: !s.passwordRequired });
+  const pw = el("input", { type: "password", placeholder: "Neues Passwort", autocomplete: "new-password", style: FIELD });
+  pw.setAttribute("aria-label", "Neues Zugangspasswort");
+  const pwSave = button("Passwort speichern");
+  pwSave.onclick = () => pw.value.trim() ? aiSave(pwSave, { password: pw.value.trim() }) : pw.focus();
+  const pwText = !s.passwordRequired ? "Aus: die App fragt nach keinem Passwort."
+    : s.passwordSource === "none" ? "An, aber es ist kein Passwort hinterlegt: der KI-Modus ist zu." : "An: die App fragt einmal danach.";
+  const pwCard = card("Zugangspasswort", el("p", {}, el("span", { class: "dot " + (s.passwordRequired ? "ok" : "warn") }), " " + pwText), pw,
+    el("div", { class: "row", style: "flex-wrap:wrap" }, pwSave, toggle));
+
+  const limit = (name, label) => {
+    const input = el("input", { type: "number", min: 0, max: 1000, value: s[name], style: FIELD });
+    input.setAttribute("aria-label", label);
+    return [name, input, el("label", {}, el("small", { textContent: label }), input)];
+  };
+  const limits = [limit("limitResearch", "Recherchieren, je Gerät und Tag"), limit("limitText", "Mit eigenem Text, je Gerät und Tag"), limit("limitDay", "Alle zusammen, je Tag")];
+  const limitSave = button("Limits speichern", null, "primary");
+  limitSave.onclick = () => aiSave(limitSave, Object.fromEntries(limits.map(([name, input]) => [name, Number(input.value)])));
+  const limitCard = card("Limits", ...limits.map((l) => l[2]), el("div", { class: "row" }, limitSave));
+  return [usage, keyCard, pwCard, limitCard];
+}
+
 function updateCard() {
   const { up } = data;
   const job = up.job || {}, last = job.last, busy = job.pending || (last && last.state === "running");
@@ -578,7 +633,7 @@ function render() {
     if (id === "lieder" && pending().length) b.append(el("span", { class: "count", textContent: String(pending().length) }));
     return b;
   }));
-  const view = { uebersicht: overview, bibliotheken: libraries, band, lieder: songs, postfach: inbox, sicherungen: () => [backupsCard(data.bk, data.st.library)], audio: () => [audioCard(data.au)], system }[at];
+  const view = { uebersicht: overview, bibliotheken: libraries, band, lieder: songs, postfach: inbox, ki: aiPage, sicherungen: () => [backupsCard(data.bk, data.st.library)], audio: () => [audioCard(data.au)], system }[at];
   $("body").replaceChildren(...view());
 }
 addEventListener("hashchange", () => { render(); window.scrollTo(0, 0); });
@@ -589,13 +644,14 @@ async function load() {
     const st = await call("status");
     const server = st.scope === "server";
     const dir = st.directory;
-    const [up, bk, log, ch, roster, pr, members, join, libs, au, legal, fb] = await Promise.all([
+    const [up, bk, log, ch, roster, pr, members, join, libs, au, legal, fb, ai] = await Promise.all([
       server ? call("update") : { newer: false, current: st.version, job: {} },
       call("backups"), server ? call("log") : { lines: [] }, call("changes"), api("band"), api("proposals"),
       dir ? call("members") : null, dir ? call("join") : null, dir && server ? call("libraries") : null, call("audio"), call("legal"),
-      st.feedback ? call("feedback").catch((e) => ({ error: e.message })) : null]);
+      st.feedback ? call("feedback").catch((e) => ({ error: e.message })) : null,
+      st.ai ? call("ai").catch((e) => ({ error: e.message })) : null]);
     const scroll = window.scrollY;
-    data = { st, up, bk, log, ch, roster, proposals: pr.proposals, members, join, libs, au, legal, fb };
+    data = { st, up, bk, log, ch, roster, proposals: pr.proposals, members, join, libs, au, legal, fb, ai };
     const job = up.job || {};
     waiting = !!(job.pending || (job.last && job.last.state === "running"));
     $("login").hidden = true; $("app").hidden = false;

@@ -47,6 +47,7 @@ pub use churchtools::{
 pub use directory::{set_directory, Directory};
 pub use pairing::new_code as new_pairing_code;
 pub use site::{Files, Site};
+mod ai_mode;
 mod describe;
 mod directory;
 mod feedback;

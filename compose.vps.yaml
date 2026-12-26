@@ -43,6 +43,10 @@ services:
       # CHORDWRIGHT_FEEDBACK_TOKEN in .env gibt es den Reiter nicht.
       CHORDWRIGHT_FEEDBACK_TOKEN: "${CHORDWRIGHT_FEEDBACK_TOKEN:-}"
       CHORDWRIGHT_FEEDBACK_URL: "${CHORDWRIGHT_FEEDBACK_URL:-}"
+      # Reiter „KI“ in /admin (Schlüssel, Passwort, Limits, Nutzung des KI-Modus),
+      # nur mit CHORDWRIGHT_AI_TOKEN in .env.
+      CHORDWRIGHT_AI_TOKEN: "${CHORDWRIGHT_AI_TOKEN:-}"
+      CHORDWRIGHT_AI_URL: "${CHORDWRIGHT_AI_URL:-}"
     configs:
       - source: chordwright-options
         target: /state/options.json

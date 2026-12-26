@@ -794,6 +794,21 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
             let (code, answer) = crate::feedback::forward(method, id, body.to_bytes()).await;
             return send(code, answer);
         }
+        // The AI mode's service (key, password, limits, usage): the same owner.
+        Some("admin") if part(2) == Some("ai") && parts.len() == 3 => {
+            if access != Access::Owner || s.token.is_empty() || given != s.token || s.id.is_some() {
+                return error(403, "owner of the server only");
+            }
+            if method != Method::GET && method != Method::POST {
+                return error(405, "method not allowed");
+            }
+            let limited = http_body_util::Limited::new(req.into_body(), 4 << 10);
+            let Ok(body) = limited.collect().await else {
+                return error(413, "too large");
+            };
+            let (code, answer) = crate::ai_mode::forward(method, body.to_bytes()).await;
+            return send(code, answer);
+        }
         // Libraries and the band: for whoever holds this library's token.
         Some("admin")
             if matches!(
@@ -847,6 +862,7 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
                     st["scope"] = json!(if s.id.is_some() { "library" } else { "server" });
                     st["libraryId"] = json!(s.id);
                     st["feedback"] = json!(s.id.is_none() && crate::feedback::configured());
+                    st["ai"] = json!(s.id.is_none() && crate::ai_mode::configured());
                     st["legalFilled"] = json!(s.legal.is_filled());
                     st["libraryName"] = json!(s
                         .id
