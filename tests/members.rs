@@ -41,6 +41,7 @@ fn member(id: &str, name: &str, token: &str, roles: &[&str], until: Option<i64>)
         ai: None,
         plays: true,
         arrangements: vec![],
+        groups: vec![],
         churchtools: None,
         can: Default::default(),
     }
@@ -149,7 +150,7 @@ fn musicians_read_play_along_and_write_only_their_answers() {
     assert!(band.contains("\"me\":\"lea\""), "{band}");
     assert!(
         band.contains(
-            "{\"id\":\"niko\",\"name\":\"Niko\",\"roles\":[\"A\",\"S\"],\"can\":\"read\",\"plays\":true,\"arrangements\":[]}"
+            "{\"id\":\"niko\",\"name\":\"Niko\",\"roles\":[\"A\",\"S\"],\"can\":\"read\",\"plays\":true,\"arrangements\":[],\"groups\":[]}"
         ),
         "{band}"
     );
@@ -434,6 +435,7 @@ fn own_and_given_arrangements_without_editing_songs() {
     let sam = Member {
         can: Can::Sets,
         arrangements: vec!["lord/std".into()],
+        groups: vec![],
         churchtools: None,
         ..member("sam", "Sam", "sam-token", &["D"], None)
     };

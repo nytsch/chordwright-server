@@ -321,12 +321,18 @@ const left = (until) => until ? "bis " + new Date(until).toLocaleDateString("de-
 function memberRow(m, names) {
   const sel = canSelect(m.can || "read");
   sel.onchange = async () => { try { await mk("members/" + enc(m.id), { can: sel.value }); } catch (e) { alert(e.message); } load(); };
+  const groups = button("Gruppen", null, "quiet");
+  groups.title = "Einen Entwurf kannst du in der App erst nur für eine Gruppe freigeben. Rechte gibt eine Gruppe keine.";
+  groups.onclick = () => {
+    const said = prompt(`Gruppen von ${m.name}, mit Komma getrennt`, (m.groups || []).join(", "));
+    if (said !== null) act(groups, () => mk("members/" + enc(m.id), { groups: said.split(",") }));
+  };
   const del = button("Entfernen", null, "quiet danger");
   del.onclick = () => confirm(`${m.name} entfernen? Mit diesem Zugang kommt niemand mehr hinein.`) && act(del, () => api("admin/members/" + enc(m.id), "DELETE"));
   return el("div", { class: "bk" },
     el("div", { class: "what" }, el("b", { textContent: m.name }),
-      el("small", { textContent: [m.roles.map((r) => names[r] || r).join(", ") || "ohne Instrument", m.plays === false ? "liest nur mit" : "", left(m.until)].filter(Boolean).join(" · ") })),
-    sel, del);
+      el("small", { textContent: [m.roles.map((r) => names[r] || r).join(", ") || "ohne Instrument", m.plays === false ? "liest nur mit" : "", (m.groups || []).join(", "), left(m.until)].filter(Boolean).join(" · ") })),
+    sel, groups, del);
 }
 
 function addMember(roles) {

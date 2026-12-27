@@ -139,6 +139,21 @@ fn clean_name(name: &str) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
+/// Gruppennamen, sortiert und jeder einmal, in der Schreibweise aus `known`.
+fn clean_groups(groups: &[String], known: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for name in groups.iter().filter_map(|g| clean_name(g)) {
+        let same = |o: &&String| o.to_lowercase() == name.to_lowercase();
+        if out.iter().any(|o| same(&o)) {
+            continue;
+        }
+        let name = known.iter().find(same).cloned().unwrap_or(name);
+        out.push(name);
+    }
+    out.sort_by_key(|g| g.to_lowercase());
+    out
+}
+
 impl Registry {
     /// Liest /data/instances.json und nimmt jede darin in den Dienst. Eine,
     /// die nicht startet, steht im Log und bleibt in der Liste.
@@ -363,6 +378,7 @@ impl Registry {
                 plays,
                 ai: None,
                 arrangements: Vec::new(),
+                groups: vec![],
                 churchtools: None,
             };
             members.push(member.clone());
@@ -415,6 +431,21 @@ impl Registry {
         list.dedup();
         self.change_members(lib, |members| {
             find_member(members, id)?.arrangements = list;
+            Ok(())
+        })
+    }
+
+    /// In welchen Gruppen er ist. Eine Gruppe entsteht mit dem ersten, der sie
+    /// bekommt, und geht mit dem letzten; schreibt sich eine nur in Groß und
+    /// Klein anders, gilt die Schreibweise, die es schon gibt.
+    pub fn set_member_groups(&self, lib: &str, id: &str, groups: &[String]) -> Result<(), String> {
+        self.change_members(lib, |members| {
+            let known: Vec<String> = members
+                .iter()
+                .filter(|m| m.id != id)
+                .flat_map(|m| m.groups.clone())
+                .collect();
+            find_member(members, id)?.groups = clean_groups(groups, &known);
             Ok(())
         })
     }
@@ -754,6 +785,10 @@ impl chordwright_server::Directory for Registry {
         ai: Option<u32>,
     ) -> Result<(), String> {
         Registry::edit_member(self, lib, id, name, roles, can, plays, ai)
+    }
+
+    fn set_member_groups(&self, lib: &str, id: &str, groups: &[String]) -> Result<(), String> {
+        Registry::set_member_groups(self, lib, id, groups)
     }
 
     fn remove_member(&self, lib: &str, id: &str) -> Result<(), String> {

@@ -2,9 +2,9 @@
 //!
 //! ```text
 //!   Mit dem Token der Bibliothek (die Verwalter der Bibliothek, `/i/<id>/admin`):
-//!   GET    /api/admin/members            → { members: [{ id, name, roles, can, plays, until }] }
+//!   GET    /api/admin/members            → { members: [{ id, name, roles, can, plays, groups, until }] }
 //!   POST   /api/admin/members            ← { name, roles?, can?, plays?, days? } → 201 { member, token }
-//!   POST   /api/admin/members/:id        ← { name?, roles?, can?, plays? }       → { member }
+//!   POST   /api/admin/members/:id        ← { name?, roles?, can?, plays?, groups? } → { member }
 //!   DELETE /api/admin/members/:id                                                → 204
 //!   GET    /api/admin/join               → { enabled, code, requests: [...] }
 //!   POST   /api/admin/join               ← { enabled?, rotate? }                 → { enabled, code }
@@ -94,7 +94,7 @@ fn days(v: &Value) -> u32 {
 
 /// Wen die Leitung sieht: alles außer dem Token.
 fn shown(m: &Member) -> Value {
-    json!({ "id": m.id, "name": m.name, "roles": m.roles, "can": m.can, "plays": m.plays,
+    json!({ "id": m.id, "name": m.name, "roles": m.roles, "can": m.can, "plays": m.plays, "groups": m.groups,
             "until": m.until, "ai": m.ai })
 }
 
@@ -194,7 +194,18 @@ pub async fn admin(s: &Arc<Shared>, req: Request<Incoming>, rest: &[String]) -> 
                 .get("plays")
                 .and_then(Value::as_bool)
                 .unwrap_or(m.plays);
-            match dir.edit_member(&lib, &id, name, &new_roles, can, plays, m.ai) {
+            let groups = body.get("groups").and_then(Value::as_array).map(|list| {
+                list.iter()
+                    .filter_map(|g| g.as_str().map(String::from))
+                    .collect::<Vec<_>>()
+            });
+            let done = dir
+                .edit_member(&lib, &id, name, &new_roles, can, plays, m.ai)
+                .and_then(|()| match &groups {
+                    Some(g) => dir.set_member_groups(&lib, &id, g),
+                    None => Ok(()),
+                });
+            match done {
                 Ok(()) => match s.members().iter().find(|m| m.id == id) {
                     Some(m) => send(200, json!({ "member": shown(m) })),
                     None => error(404, "no such member"),

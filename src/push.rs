@@ -415,13 +415,20 @@ fn draft(set: &Value) -> bool {
     set["draft"] == Value::Bool(true)
 }
 
-/// Whether the set asks `member` when they can — as `asks` in the app.
-pub fn asks(set: &Value, member: &str) -> bool {
-    if draft(set) || set["settled"] == Value::Bool(true) || set["ask"] == json!("closed") {
+/// Whether the set asks `member` when they can — as `asks` in the app. A
+/// draft asks nobody, or only the group it was opened to (`draftFor`).
+pub fn asks(set: &Value, member: &Member) -> bool {
+    if draft(set) {
+        match set["draftFor"].as_str() {
+            Some(group) if member.groups.iter().any(|g| g == group) => {}
+            _ => return false,
+        }
+    }
+    if set["settled"] == Value::Bool(true) || set["ask"] == json!("closed") {
         return false;
     }
     match set["ask"].as_array() {
-        Some(list) => list.iter().any(|m| m == member),
+        Some(list) => list.iter().any(|m| m == member.id.as_str()),
         None => true,
     }
 }
@@ -541,7 +548,7 @@ pub fn after_setlists(
             continue;
         };
         for m in members.iter().filter(|m| m.plays && m.id != by) {
-            if asks(set, &m.id) && !was.is_some_and(|w| asks(w, &m.id)) && !answered(&m.id, day) {
+            if asks(set, m) && !was.is_some_and(|w| asks(w, m)) && !answered(&m.id, day) {
                 notes.push(Note {
                     member: m.id.clone(),
                     kind: "day",
@@ -718,6 +725,7 @@ mod tests {
             plays,
             arrangements: vec![],
             ai: None,
+            groups: vec![],
             churchtools: None,
         }
     }
@@ -791,6 +799,41 @@ mod tests {
             "2026-11-25"
         )
         .is_empty());
+    }
+
+    #[test]
+    fn a_draft_opened_to_a_group_asks_only_them() {
+        let mut lea = member("lea", true);
+        lea.groups = vec!["Leader".into()];
+        let members = vec![lea, member("tom", true)];
+        let with = |more: Value| {
+            let mut set = json!({ "id": "s", "name": "Sonntag", "eventDate": "2026-12-06" });
+            for (k, v) in more.as_object().unwrap() {
+                set[k] = v.clone();
+            }
+            json!({ "v": 1, "data": [set] }).to_string()
+        };
+        let asked = |before: &str, after: &str| -> Vec<String> {
+            after_setlists(
+                Some(before),
+                Some(after),
+                &json!({}),
+                &members,
+                &|_, _| false,
+                "owner",
+                "2026-11-25",
+            )
+            .into_iter()
+            .map(|n| n.member)
+            .collect()
+        };
+        let draft = with(json!({ "draft": true }));
+        let group = with(json!({ "draft": true, "hidden": true, "draftFor": "Leader" }));
+        let all = with(json!({}));
+        assert!(asked(r#"{"v":1,"data":[]}"#, &draft).is_empty());
+        assert_eq!(asked(&draft, &group), vec!["lea"]);
+        // Released: the rest; who was asked already is not asked again.
+        assert_eq!(asked(&group, &all), vec!["tom"]);
     }
 
     #[test]

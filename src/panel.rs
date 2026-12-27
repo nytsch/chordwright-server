@@ -1256,6 +1256,11 @@ impl Ui {
                 } else {
                     format!("{can} · nicht in der Planung")
                 };
+                let can = if m.groups.is_empty() {
+                    can
+                } else {
+                    format!("{can} · {}", esc(&m.groups.join(", ")))
+                };
                 let can = match m.ai {
                     Some(n) => format!("{can} · KI {n}/Tag"),
                     None => can,
@@ -1411,11 +1416,32 @@ impl Ui {
                 )
             }
         };
+        // Gruppen geben kein Recht: ein Entwurf lässt sich in der App erst nur
+        // für eine von ihnen freigeben.
+        let mut known: Vec<&String> = members.iter().flat_map(|m| &m.groups).collect();
+        known.sort_by_key(|g| g.to_lowercase());
+        known.dedup();
+        let group_boxes: String = known
+            .iter()
+            .map(|g| {
+                format!(
+                    "<label class=\"plays\"><input type=\"checkbox\" name=\"group\" value=\"{0}\"{1}>{0}</label>",
+                    esc(g),
+                    if m.groups.contains(g) { " checked" } else { "" }
+                )
+            })
+            .collect();
+        let groups = format!(
+            "<form class=\"row\" method=\"post\" action=\"./\">{hidden}<input type=\"hidden\" name=\"do\" value=\"member-groups\">\
+             <span class=\"muted\" title=\"Einen Entwurf kannst du in der App erst nur für eine Gruppe freigeben. Rechte gibt eine Gruppe keine.\">Gruppen</span>{group_boxes}\
+             <input name=\"group\" maxlength=\"60\" placeholder=\"Neue Gruppe\" aria-label=\"Neue Gruppe\" autocomplete=\"off\">\
+             <button class=\"quiet\">Speichern</button></form>\n  "
+        );
         let manage = format!(
             "<section>\n  <p><b>{}</b> <span class=\"muted\">· {}</span></p>\n  \
              <form class=\"row\" method=\"post\" action=\"./\">{hidden}<input type=\"hidden\" name=\"do\" value=\"member-edit\">\
              <input name=\"name\" required maxlength=\"60\" value=\"{}\" aria-label=\"Name\">\
-             <span class=\"roles\" role=\"group\" aria-label=\"Rollen\">{}</span>{}{}{}<button class=\"quiet\">Speichern</button></form>\n  {flows}\
+             <span class=\"roles\" role=\"group\" aria-label=\"Rollen\">{}</span>{}{}{}<button class=\"quiet\">Speichern</button></form>\n  {groups}{flows}\
              <form class=\"row\" method=\"post\" action=\"./\">{hidden}<input type=\"hidden\" name=\"do\" value=\"member-extend\">\
              <select name=\"days\" aria-label=\"Ab jetzt für\">{}</select><button class=\"quiet\" title=\"Der Token bleibt; verbundene Geräte bleiben verbunden\">Verlängern</button></form>\n  \
              <form class=\"row\" method=\"post\" action=\"./\" onsubmit=\"return confirm('Von der Liste nehmen? Mit diesem Zugang kommt niemand mehr hinein.')\">{hidden}<input type=\"hidden\" name=\"do\" value=\"member-remove\">\
@@ -1755,6 +1781,12 @@ impl Ui {
             "member-arrangements" => {
                 self.registry
                     .set_member_arrangements(&id, &person, &form_fields(body, "arrangement"))
+                    .map_err(fail)?;
+                Ok(format!("?i={id}&p={person}&m=saved&to=band"))
+            }
+            "member-groups" => {
+                self.registry
+                    .set_member_groups(&id, &person, &form_fields(body, "group"))
                     .map_err(fail)?;
                 Ok(format!("?i={id}&p={person}&m=saved&to=band"))
             }
@@ -2692,6 +2724,21 @@ mod tests {
         ))
         .unwrap();
         assert!(registry.members("").iter().all(|m| m.plays));
+        // A group starts with the first in it and is offered to the others;
+        // written differently it is still the same one.
+        ui.act(&format!(
+            "csrf=s&id=&do=member-groups&p={}&group=Sonntags-Leader&group=",
+            ute.id
+        ))
+        .unwrap();
+        let page = ui.page("", "niko", 0, None, None, "band", 7);
+        assert!(page.contains("name=\"group\" value=\"Sonntags-Leader\">"));
+        ui.act("csrf=s&id=&do=member-groups&p=niko&group=sonntags-leader&group=Technik")
+            .unwrap();
+        let members = server.hub().members(None).unwrap();
+        let groups = |id: &str| members.iter().find(|m| m.id == id).unwrap().groups.clone();
+        assert_eq!(groups(&ute.id), vec!["Sonntags-Leader"]);
+        assert_eq!(groups("niko"), vec!["Sonntags-Leader", "Technik"]);
         drop(server);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -2944,6 +2991,7 @@ mod tests {
             ai: None,
             plays: true,
             arrangements: vec![],
+            groups: vec![],
             churchtools: None,
         };
         let mut list = vec![

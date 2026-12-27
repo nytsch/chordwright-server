@@ -292,6 +292,10 @@ pub struct Member {
     /// Their own arrangements (`owner` = their id) they change anyway.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub arrangements: Vec<String>,
+    /// The groups they are in ("Sonntagsgodi-Leader"), by name. They give no
+    /// rights: the app opens a draft to one of them first (`draftFor` of a set).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<String>,
     /// The id of the person they are in ChurchTools (churchtools.rs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub churchtools: Option<u64>,

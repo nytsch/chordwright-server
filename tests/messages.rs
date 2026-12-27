@@ -35,6 +35,7 @@ fn member(id: &str, can: Can) -> Member {
         ai: None,
         plays: true,
         arrangements: vec![],
+        groups: vec![],
         churchtools: None,
         can,
     }
