@@ -39,7 +39,7 @@
 //!   POST   /api/messages           → body { text, to?, kind? } → 201; `to` a musician, `all` or `leaders`
 //!   POST   /api/messages/:id/read  → the caller has read it
 //!   DELETE /api/messages/:id       → its sender or the owner removes it
-//!   GET    /api/band               → { roles, members: [{ id, name, roles }], me }
+//!   GET    /api/band               → { roles, members: [{ id, name, roles, groups }], me }
 //!   POST   /api/assistant          → the AI assistant, with the library's key (assistant.rs)
 //!   GET    /api/churchtools/…      → dates, services and songs from ChurchTools, with the library's token (churchtools.rs)
 //!
@@ -226,7 +226,7 @@ impl Access {
 /// A musician as the band sees them, without their token; `churchtools`
 /// only when they are linked to a person there.
 fn public(m: &Member) -> Value {
-    let mut v = json!({ "id": m.id, "name": m.name, "roles": m.roles, "can": m.can, "plays": m.plays, "arrangements": m.arrangements });
+    let mut v = json!({ "id": m.id, "name": m.name, "roles": m.roles, "can": m.can, "plays": m.plays, "arrangements": m.arrangements, "groups": m.groups });
     if let Some(p) = m.churchtools {
         v["churchtools"] = json!(p);
     }

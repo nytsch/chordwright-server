@@ -379,6 +379,7 @@ mod tests {
             plays: true,
             ai: None,
             arrangements: vec![],
+            groups: vec![],
             churchtools: None,
         }
     }

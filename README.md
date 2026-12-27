@@ -359,7 +359,7 @@ songs too with `suggest` — the app leaves them out of the planning, and
 guitar, `B` bass, `S` singer.
 
 ```
-GET    /api/band    → { roles: [{ id, name }], members: [{ id, name, roles, can, plays }], me: id | null }
+GET    /api/band    → { roles: [{ id, name }], members: [{ id, name, roles, can, plays, groups }], me: id | null }
 POST   /api/assistant → body { kind: form|length, system, messages } → { content, stop_reason, usage, quota } | 429 quota | 403 | 503 | 502 { reason }
 ```
 

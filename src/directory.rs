@@ -49,6 +49,7 @@ pub trait Directory: Send + Sync {
         plays: bool,
         ai: Option<u32>,
     ) -> Result<(), String>;
+    fn set_member_groups(&self, lib: &str, id: &str, groups: &[String]) -> Result<(), String>;
     fn remove_member(&self, lib: &str, id: &str) -> Result<(), String>;
 }
 

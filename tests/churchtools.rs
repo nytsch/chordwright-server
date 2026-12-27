@@ -156,6 +156,7 @@ fn member(id: &str, can: Can, person: Option<u64>) -> Member {
         plays: true,
         ai: None,
         arrangements: vec![],
+        groups: vec![],
         churchtools: person,
     }
 }

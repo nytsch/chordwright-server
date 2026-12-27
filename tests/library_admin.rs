@@ -118,6 +118,7 @@ impl Directory for Fake {
             plays,
             ai: None,
             arrangements: vec![],
+            groups: vec![],
             churchtools: None,
         };
         self.change(lib, |m| m.push(member.clone()));
@@ -139,6 +140,14 @@ impl Directory for Fake {
                 m.roles = roles.to_vec();
                 m.can = can;
                 m.plays = plays;
+            }
+        });
+        Ok(())
+    }
+    fn set_member_groups(&self, lib: &str, id: &str, groups: &[String]) -> Result<(), String> {
+        self.change(lib, |m| {
+            if let Some(m) = m.iter_mut().find(|m| m.id == id) {
+                m.groups = groups.to_vec();
             }
         });
         Ok(())
@@ -280,6 +289,21 @@ fn an_administrator_runs_their_library_and_takes_in_musicians() {
     );
     assert_eq!(listed["members"][0]["name"], "Tom");
     assert!(!listed.to_string().contains(&tom), "no token in the list");
+
+    // Groups: set on their own, the rest stays; the band sees them.
+    let person = listed["members"][0]["id"].as_str().unwrap();
+    let (status, _, edited) = ask(
+        port,
+        &lib_token,
+        "POST",
+        &at(&format!("/api/admin/members/{person}")),
+        &json!({ "groups": ["Leader"] }),
+    );
+    assert_eq!(status, 200, "{edited}");
+    assert_eq!(edited["member"]["groups"], json!(["Leader"]));
+    assert_eq!(edited["member"]["can"], "suggest");
+    let (_, _, band) = ask(port, &tom, "GET", &at("/api/band"), &Value::Null);
+    assert_eq!(band["members"][0]["groups"], json!(["Leader"]));
 
     // An invitation: nothing without the code, then ask, wait, be let in once.
     let join = |method: &str, path: &str, body: &Value| {
