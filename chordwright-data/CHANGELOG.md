@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.26.0
+
+- ChurchTools: Die Termine nennen zu jedem Dienst jetzt auch seinen Namen (`serviceName`, z. B. „Schlagzeug“). Damit kann die App beim Abholen der Termine die Besetzung mit dem richtigen Instrument eintragen. Darf der Login-Token die Dienste nicht lesen, kommen die Termine wie bisher ohne Namen.
+
 ## 2.25.0
 
 - Reiter „KI“ in `/admin`: API-Schlüssel, Zugangspasswort (auch ganz aus), Limits je Gerät und für alle zusammen und die Nutzung des KI-Modus. Der Server speichert nichts davon, er fragt den KI-Dienst. Aus, solange `CHORDWRIGHT_AI_TOKEN` nicht gesetzt ist (nur für den Betreiber des Dienstes, auf dem VPS in `.env`), und nur für den Besitzer des Servers.

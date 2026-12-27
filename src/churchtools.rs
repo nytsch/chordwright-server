@@ -30,7 +30,8 @@
 //! A musician is linked to a ChurchTools person by its id (`Member::churchtools`,
 //! set in the web UI). Each service at a date then carries `member`: the id of
 //! the musician who is that person — so the app can put the people of a date
-//! into a set, and a musician find their dates (`mine`). `person=` keeps only
+//! into a set, and a musician find their dates (`mine`) — and `serviceName`,
+//! what ChurchTools calls the service, so the app knows the instrument. `person=` keeps only
 //! the dates a person serves at. Both look at the page ChurchTools returned.
 //!
 //! Who may: the owner and whoever leads (`Can::leads`) everything; any
@@ -41,6 +42,7 @@
 //! says no 502 `{ error: "upstream", reason: "token" | "failed" | "unreachable" }`,
 //! and 404 when it has no such thing.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -288,9 +290,33 @@ fn members_by_person(members: &[Member]) -> impl Fn(i64) -> Option<String> + Syn
     }
 }
 
-/// The services of one event, each with `member` where a musician is that person.
-fn mark_services(event: &mut Value, member_of: &(dyn Fn(i64) -> Option<String> + Sync)) {
+/// What ChurchTools calls each service (`Schlagzeug`, `Gesang`…), by its id.
+/// Without the right to read them the dates still come, only without names.
+async fn service_names(config: &ChurchTools) -> HashMap<i64, String> {
+    let answer = match get_json(config, "/api/services").await {
+        Ok(v) => v,
+        Err(_) => return HashMap::new(),
+    };
+    answer["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| Some((s["id"].as_i64()?, s["name"].as_str()?.trim().to_string())))
+        .filter(|(_, name)| !name.is_empty())
+        .collect()
+}
+
+/// The services of one event, each with `member` where a musician is that
+/// person, and `serviceName` where ChurchTools says what the service is.
+fn mark_services(
+    event: &mut Value,
+    member_of: &(dyn Fn(i64) -> Option<String> + Sync),
+    names: &HashMap<i64, String>,
+) {
     for service in event["eventServices"].as_array_mut().into_iter().flatten() {
+        if let Some(name) = service["serviceId"].as_i64().and_then(|id| names.get(&id)) {
+            service["serviceName"] = json!(name);
+        }
         if let Some(id) = service["personId"].as_i64().and_then(member_of) {
             service["member"] = json!(id);
         }
@@ -358,8 +384,13 @@ async fn events(
         if let Some(person) = person {
             list.retain(|e| serves(e, person));
         }
+        let names = if list.is_empty() {
+            HashMap::new()
+        } else {
+            service_names(config).await
+        };
         for event in list.iter_mut() {
-            mark_services(event, member_of);
+            mark_services(event, member_of, &names);
         }
     }
     Ok(answer)
@@ -504,7 +535,8 @@ pub async fn answer(
         (Some("events"), Some(id), 2) if is_id(id) => {
             let mut event =
                 get_json(&config, &format!("/api/events/{id}?include=eventServices")).await?;
-            mark_services(&mut event["data"], &member_of);
+            let names = service_names(&config).await;
+            mark_services(&mut event["data"], &member_of, &names);
             // Not every date has an agenda; then there is none.
             let agenda = match get_json(&config, &format!("/api/events/{id}/agenda")).await {
                 Ok(a) => a["data"].clone(),

@@ -80,7 +80,7 @@ fn fake(answer: fn(&str) -> (u16, &'static str, String)) -> Fake {
 fn event(id: u64, name: &str, people: &[u64]) -> Value {
     let services: Vec<Value> = people
         .iter()
-        .map(|p| json!({ "id": p * 10, "personId": p, "name": "Band", "agreed": true }))
+        .map(|p| json!({ "id": p * 10, "personId": p, "name": "Band", "serviceId": p + 100, "agreed": true }))
         .collect();
     json!({ "id": id, "name": name, "startDate": "2026-12-06T09:30:00Z", "eventServices": services })
 }
@@ -103,6 +103,12 @@ fn churchtools(path: &str) -> (u16, &'static str, String) {
                 "meta": { "pagination": { "total": 2 } },
             })
             .to_string(),
+        ),
+        // Only one of the two services has a name the token may read.
+        "/api/services" => (
+            200,
+            json,
+            json!({ "data": [{ "id": 111, "name": "Schlagzeug" }, { "id": 5, "name": "Technik" }] }).to_string(),
         ),
         "/api/events/1" => (200, json, json!({ "data": event(1, "Gottesdienst", &[12]) }).to_string()),
         "/api/events/1/agenda" => (
@@ -210,8 +216,18 @@ fn dates_services_and_songs_come_through_the_server() {
     let services = &events["data"][0]["eventServices"];
     assert_eq!(services[0]["member"], json!("lea"));
     assert_eq!(services[1]["member"], json!("max"));
+    // And what ChurchTools calls the service, where it says so.
+    assert_eq!(services[0]["serviceName"], json!("Schlagzeug"));
+    assert_eq!(services[1].get("serviceName"), None);
     assert_eq!(events["meta"]["pagination"]["total"], json!(2));
-    let asked = ct.seen.lock().unwrap().last().unwrap().clone();
+    let asked = ct
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .rfind(|r| r.starts_with("GET /api/events"))
+        .unwrap()
+        .clone();
     assert!(
         asked.starts_with(
             "GET /api/events?include=eventServices&from=2026-12-01&to=2026-12-31&limit=50 "
