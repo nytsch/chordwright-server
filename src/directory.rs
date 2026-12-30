@@ -24,6 +24,25 @@ pub trait Directory: Send + Sync {
     fn new_library_token(&self, id: &str) -> Result<String, String>;
     /// Nimmt sie aus dem Dienst; der Ordner bleibt.
     fn remove_library(&self, id: &str) -> Result<(), String>;
+    /// Wie viele selbst angelegte Bibliotheken es gibt (signup.rs).
+    fn hosted_count(&self) -> usize {
+        0
+    }
+    fn is_hosted(&self, _id: &str) -> bool {
+        false
+    }
+    /// Legt eine selbst angelegte an, in einem neuen Ordner: `{ id, name, token }`.
+    fn create_hosted(&self, _name: &str, _email: &str, _quota_mb: u64) -> Result<Value, String> {
+        Err("Das geht auf diesem Server nicht.".into())
+    }
+    /// Gesperrt ist sie nicht erreichbar; der Ordner bleibt.
+    fn set_blocked(&self, _id: &str, _blocked: bool) -> Result<(), String> {
+        Err("Das geht auf diesem Server nicht.".into())
+    }
+    /// Löscht eine selbst angelegte samt Ordner, auf Wunsch ihrer Leitung.
+    fn delete_hosted(&self, _id: &str) -> Result<(), String> {
+        Err("Das geht auf diesem Server nicht.".into())
+    }
     /// Der Token der Bibliothek, für den Zugang der Verwalter.
     fn library_token(&self, id: &str) -> Option<String>;
     fn library_name(&self, id: &str) -> Option<String>;

@@ -46,6 +46,7 @@ pub use churchtools::{
 };
 pub use directory::{set_directory, Directory};
 pub use pairing::new_code as new_pairing_code;
+pub use signup::{MAX_ACCOUNTS, TERMS_VERSION};
 pub use site::{Files, Site};
 mod ai_mode;
 mod describe;
@@ -62,6 +63,7 @@ mod messages;
 mod pairing;
 mod proposals;
 mod push;
+mod signup;
 mod site;
 mod stage;
 mod store;
@@ -709,6 +711,15 @@ impl Hub {
         Ok(())
     }
 
+    /// How much `/i/<id>` may hold on disk, in bytes; 0: no limit.
+    pub fn set_quota(&self, id: &str, bytes: u64) {
+        if let Some(i) = self.instances().get(id) {
+            i.shared
+                .quota
+                .store(bytes, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
     /// Stops serving `/i/<id>`. Its folder stays as it is.
     pub fn remove(&self, id: &str) -> bool {
         self.instances_mut().remove(id).is_some()
@@ -1279,6 +1290,8 @@ fn library_state(
         id,
         join: join::Join::new(&root),
         legal: legal::Legal::new(&root),
+        signup: signup::Signup::new(&root),
+        quota: std::sync::atomic::AtomicU64::new(0),
         token,
         backup_every,
         backup_keep,

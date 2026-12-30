@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.28.0
+
+- Eigene Bibliotheken auf Einladung: Unter **Bibliotheken** in `/admin` schaltest du „Selbst anlegen“ ein und gibst Einladungslinks weiter. Wer einen hat, legt sich in Chordwright selbst eine Bibliothek für bis zu 5 Zugänge an (die Leitung und vier Musiker). Ab Werk aus; dafür muss dein Impressum eingetragen sein.
+- Gegen Missbrauch: Jede Einladung gilt einmal und 14 Tage, falsche Codes werden gebremst, die Zahl der Bibliotheken und ihr Speicher sind begrenzt. Du kannst sperren und löschen; ihre Token bekommst du in `/admin` nicht.
+- Datenschutz: Vor dem Anlegen bestätigt man die Seite `/bibliothek-bedingungen` (Auftragsverarbeitung, Regeln, Meldestelle). Die Leitung kann ihre Bibliothek samt Daten selbst löschen. Der Text ist ein Entwurf und gehört rechtlich geprüft.
+- Neu: `GET/POST /api/signup`, `/api/admin/signup`, `/api/admin/libraries/<id>/block`, `DELETE /api/admin/account`, Seiten `/signup` und `/bibliothek-bedingungen`.
+
 ## 2.26.0
 
 - Gruppen für Musiker: Unter **Band** trägst du bei einem Musiker ein, in welchen Gruppen er ist, z. B. „Sonntagsgodi-Leader“ (auch in `/admin`). In der App gibst du einen Entwurf damit erst nur für eine Gruppe frei: Sie sieht ihn und wird nach dem Termin gefragt, auch per Push, alle anderen erst, wenn du ihn ganz freigibst. Rechte gibt eine Gruppe keine. `/api/band` nennt sie als `groups`.
