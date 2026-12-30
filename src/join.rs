@@ -380,7 +380,7 @@ mod tests {
             ai: None,
             arrangements: vec![],
             groups: vec![],
-            churchtools: None,
+            people: Default::default(),
         }
     }
 

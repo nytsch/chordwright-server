@@ -30,7 +30,6 @@ mod assistant;
 mod audio;
 mod backups;
 mod certs;
-mod churchtools;
 mod outbound;
 
 pub use assistant::{
@@ -41,11 +40,11 @@ pub use push::{open as open_push, DEFAULT_RELAY as DEFAULT_PUSH_RELAY, KINDS as 
 
 pub use admin::{allow_restart as allow_admin_restart, set_panel as set_admin_panel};
 pub use certs::{ca_pin, ca_pin_of, certificate_names, ensure_own_certificate, Own};
-pub use churchtools::{
-    clean_url as clean_churchtools_url, person_name as churchtools_person_name, ChurchTools,
-};
 pub use directory::{set_directory, Directory};
 pub use pairing::new_code as new_pairing_code;
+pub use services::churchtools::{
+    clean_url as clean_churchtools_url, person_name as churchtools_person_name, ChurchTools,
+};
 pub use site::{Files, Site};
 mod ai_mode;
 mod describe;
@@ -62,6 +61,7 @@ mod messages;
 mod pairing;
 mod proposals;
 mod push;
+pub mod services;
 mod site;
 mod stage;
 mod store;
@@ -296,9 +296,10 @@ pub struct Member {
     /// rights: the app opens a draft to one of them first (`draftFor` of a set).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<String>,
-    /// The id of the person they are in ChurchTools (churchtools.rs).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub churchtools: Option<u64>,
+    /// Which person they are at each connected service (`services`), by its
+    /// id: `"churchtools": 11`. Kept beside the other fields, as it always was.
+    #[serde(flatten)]
+    pub people: BTreeMap<String, serde_json::Value>,
 }
 
 fn plays_by_default() -> bool {
@@ -312,6 +313,15 @@ fn is_true(b: &bool) -> bool {
 impl Member {
     pub fn expired(&self, now: i64) -> bool {
         self.until.is_some_and(|u| now >= u)
+    }
+
+    /// The person they are at `service`.
+    pub fn person(&self, service: &str) -> Option<String> {
+        match self.people.get(service)? {
+            serde_json::Value::Number(n) => Some(n.to_string()),
+            serde_json::Value::String(s) if !s.is_empty() => Some(s.clone()),
+            _ => None,
+        }
     }
 
     /// The one record they may write: `user/<this>`.
@@ -757,37 +767,43 @@ impl Hub {
         true
     }
 
-    /// ChurchTools for `/i/<id>` (None: the server's own) from now on; None
-    /// turns it off. False when there is no such library.
-    pub fn set_churchtools(&self, id: Option<&str>, churchtools: Option<ChurchTools>) -> bool {
-        let Some(shared) = self.shared(id) else {
+    /// The service `id` of `/i/<lib>` (None: the server's own) from now on;
+    /// None turns it off. False when there is no such library.
+    pub fn set_service(
+        &self,
+        lib: Option<&str>,
+        id: &str,
+        service: Option<Arc<dyn services::Service>>,
+    ) -> bool {
+        let Some(shared) = self.shared(lib) else {
             return false;
         };
-        *shared
-            .churchtools
-            .write()
-            .unwrap_or_else(|e| e.into_inner()) = churchtools;
+        let mut all = shared.services.write().unwrap_or_else(|e| e.into_inner());
+        match service {
+            Some(service) => all.insert(id.to_string(), service),
+            None => all.remove(id),
+        };
         true
     }
 
-    /// Whom `config`'s token belongs to in ChurchTools (the person, as
-    /// ChurchTools has it), or why not. Waits for the answer: for the web UI,
-    /// never from inside the server's runtime.
-    pub fn churchtools_whoami(&self, config: &ChurchTools) -> Result<serde_json::Value, String> {
-        self.0
-            .runtime
-            .block_on(churchtools::whoami(config))
-            .map_err(|no| {
-                match (no.status, no.body["reason"].as_str()) {
-                    (_, Some("token")) => "ChurchTools nimmt den Token nicht an.",
-                    (_, Some("unreachable")) => {
-                        "ChurchTools ist unter dieser Adresse nicht erreichbar."
-                    }
-                    (404, _) => "Unter dieser Adresse antwortet kein ChurchTools.",
-                    _ => "ChurchTools hat nicht geantwortet, wie es sollte.",
-                }
-                .to_string()
-            })
+    /// `set_service` for ChurchTools.
+    pub fn set_churchtools(&self, id: Option<&str>, churchtools: Option<ChurchTools>) -> bool {
+        self.set_service(
+            id,
+            services::churchtools::ID,
+            churchtools.map(|c| Arc::new(c) as Arc<dyn services::Service>),
+        )
+    }
+
+    /// The settings of module `kind` from what was typed, once the service has
+    /// taken them. Waits for the answer: for the web UI, never from inside the
+    /// server's runtime.
+    pub fn connect_service(
+        &self,
+        kind: &services::Kind,
+        field: &dyn Fn(&str) -> String,
+    ) -> Result<serde_json::Value, String> {
+        (kind.connect)(field, &self.0.runtime)
     }
 
     /// This month's questions and tokens per asker, from the log.
@@ -1295,7 +1311,7 @@ fn library_state(
         usage: Usage::open(&root),
         members: RwLock::new(Vec::new()),
         desk: Arc::new(assistant::Desk::open(&root)),
-        churchtools: RwLock::new(None),
+        services: RwLock::new(BTreeMap::new()),
         stage: Stage::new(move |snapshot| stage_listeners.send(http::stage_line(&snapshot))),
         listeners,
         self_writes: Mutex::new(HashMap::new()),

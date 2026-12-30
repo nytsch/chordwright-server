@@ -42,7 +42,7 @@ fn member(id: &str, name: &str, token: &str, roles: &[&str], until: Option<i64>)
         plays: true,
         arrangements: vec![],
         groups: vec![],
-        churchtools: None,
+        people: Default::default(),
         can: Default::default(),
     }
 }
@@ -436,7 +436,7 @@ fn own_and_given_arrangements_without_editing_songs() {
         can: Can::Sets,
         arrangements: vec!["lord/std".into()],
         groups: vec![],
-        churchtools: None,
+        people: Default::default(),
         ..member("sam", "Sam", "sam-token", &["D"], None)
     };
     let server = Server::start(Options {

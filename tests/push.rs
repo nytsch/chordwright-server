@@ -98,7 +98,7 @@ fn member(id: &str) -> Member {
         arrangements: vec![],
         ai: None,
         groups: vec![],
-        churchtools: None,
+        people: Default::default(),
     }
 }
 

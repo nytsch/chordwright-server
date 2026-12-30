@@ -60,7 +60,7 @@ fn member(id: &str, can: Can) -> Member {
         plays: true,
         arrangements: vec![],
         groups: vec![],
-        churchtools: None,
+        people: Default::default(),
         can,
     }
 }

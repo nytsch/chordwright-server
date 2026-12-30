@@ -119,7 +119,7 @@ impl Directory for Fake {
             ai: None,
             arrangements: vec![],
             groups: vec![],
-            churchtools: None,
+            people: Default::default(),
         };
         self.change(lib, |m| m.push(member.clone()));
         Ok(member)

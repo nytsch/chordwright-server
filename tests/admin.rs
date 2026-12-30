@@ -46,7 +46,7 @@ fn only_the_owner_reads_the_admin_calls() {
             plays: true,
             arrangements: vec![],
             groups: vec![],
-            churchtools: None,
+            people: Default::default(),
             can: Can::Read,
         }],
         port: 0,
