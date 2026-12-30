@@ -451,15 +451,18 @@ pub async fn handle(s: Arc<Shared>, req: Request<Incoming>) -> Result<Response<B
 }
 
 /// Eine selbst angelegte Bibliothek hat eine Grenze: Was sie darüber brächte,
-/// wird nicht angenommen. Die Verwaltung (aufräumen) geht immer.
+/// wird nicht angenommen. Die Verwaltung (aufräumen) geht immer, nur neue
+/// Sicherungen nicht: Sie liegen im Ordner und werden von Hand nie ausgedünnt.
 fn over_quota(
     s: &Shared,
     part: Option<&str>,
+    area: Option<&str>,
     method: &Method,
     headers: &hyper::HeaderMap,
 ) -> Option<Response<Body>> {
     let quota = s.quota.load(Ordering::Relaxed);
-    if quota == 0 || part == Some("admin") || (method != Method::PUT && method != Method::POST) {
+    let tidying = part == Some("admin") && area != Some("backups");
+    if quota == 0 || tidying || (method != Method::PUT && method != Method::POST) {
         return None;
     }
     let length = header(headers, "content-length").and_then(|n| n.parse::<u64>().ok());
@@ -758,7 +761,7 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
         return error(404, "stage only");
     }
 
-    if let Some(full) = over_quota(&s, part(1), &method, req.headers()) {
+    if let Some(full) = over_quota(&s, part(1), part(2), &method, req.headers()) {
         return full;
     }
 

@@ -158,4 +158,10 @@ fn only_an_invitation_and_the_consent_make_a_library() {
         ask(port, LEADER, "PUT", "/i/neu/api/library/a", &big).0,
         507
     );
+    // Auch eine Sicherung von Hand füllt keine volle Bibliothek weiter.
+    std::fs::write(base.join("neu/voll"), [0u8; 3000]).unwrap();
+    assert_eq!(
+        ask(port, LEADER, "POST", "/i/neu/api/admin/backups", "").0,
+        507
+    );
 }
