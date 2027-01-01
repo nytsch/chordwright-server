@@ -172,6 +172,16 @@ Damit die Band auch von zu Hause an die Bibliothek kommt, ohne Portfreigabe am R
 
 Port 4175 ist im Heimnetz ohne https erreichbar. Willst du das nicht, stell ihn unter **Netzwerk** auf eine andere Nummer und trag die bei `service` ein; ohne Tunnel lass `tunnel` aus.
 
+## Eigene Bibliotheken auf Einladung
+
+Unter `/admin` → **Bibliotheken** → **Selbst anlegen** kann eine andere Band oder Gruppe sich auf deinem Server selbst eine Bibliothek anlegen, ohne dass du etwas einrichtest. Ab Werk aus.
+
+1. Trag unter **Übersicht** dein Impressum ein, dann schalte „Selbst anlegen“ ein.
+2. „Einladung erzeugen“ gibt einen Link. Er gilt einmal und 14 Tage.
+3. Die Person bestätigt die Bedingungen (`/bibliothek-bedingungen`), gibt ihre E-Mail an und ist fertig: Die Bibliothek hat höchstens 5 Zugänge und den eingestellten Speicher.
+
+Du betreibst damit einen Dienst für andere: Du bist ihr Auftragsverarbeiter (Art. 28 DSGVO) und musst auf Meldungen reagieren. Die Texte sind ein Entwurf, lass sie prüfen. Sperren und Löschen geht in der Liste der Bibliotheken.
+
 ## Push-Mitteilungen
 
 Die iPhone-App meldet einem Musiker auch bei geschlossener App, wenn er eingeteilt wurde, ein Set mit ihm geändert wurde, eine Nachricht an ihn kam oder ein neuer Termin ihn fragt. Ob er das will, entscheidet jeder auf seinem Handy, je Art.

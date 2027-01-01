@@ -1,10 +1,17 @@
 # Changelog
 
-## 2.27.0
+## 2.29.0
 
 - Verbundene Dienste sind jetzt Module: ChurchTools ist das erste und je Bibliothek zuschaltbar. Eingerichtet bleibt, was eingerichtet war; nichts ist neu zu verbinden.
 - Für die App neu: `GET /api/services` und `/api/services/<Dienst>/…` (Termine, Dienste, Songs, Dateien, Ablaufplan in einem Format, das für jeden Dienst gleich ist). `/api/health` nennt die eingeschalteten Dienste samt dem, was sie können (`services`), `/api/band` die Person eines Musikers je Dienst (`people`).
 - Die bisherigen Wege `/api/churchtools/…` bleiben für ältere Apps.
+
+## 2.28.0
+
+- Eigene Bibliotheken auf Einladung: Unter **Bibliotheken** in `/admin` schaltest du „Selbst anlegen“ ein und gibst Einladungslinks weiter. Wer einen hat, legt sich in Chordwright selbst eine Bibliothek für bis zu 5 Zugänge an (die Leitung und vier Musiker). Ab Werk aus; dafür muss dein Impressum eingetragen sein.
+- Gegen Missbrauch: Jede Einladung gilt einmal und 14 Tage, falsche Codes werden gebremst, die Zahl der Bibliotheken und ihr Speicher sind begrenzt. Du kannst sperren und löschen; ihre Token bekommst du in `/admin` nicht.
+- Datenschutz: Vor dem Anlegen bestätigt man die Seite `/bibliothek-bedingungen` (Auftragsverarbeitung, Regeln, Meldestelle). Die Leitung kann ihre Bibliothek samt Daten selbst löschen. Der Text ist ein Entwurf und gehört rechtlich geprüft.
+- Neu: `GET/POST /api/signup`, `/api/admin/signup`, `/api/admin/libraries/<id>/block`, `DELETE /api/admin/account`, Seiten `/signup` und `/bibliothek-bedingungen`.
 
 ## 2.26.0
 
