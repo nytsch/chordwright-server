@@ -91,7 +91,7 @@ fn member(id: &str, ai: Option<u32>) -> Member {
         plays: true,
         arrangements: vec![],
         groups: vec![],
-        churchtools: None,
+        people: Default::default(),
         ai,
     }
 }

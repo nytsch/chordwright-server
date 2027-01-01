@@ -19,8 +19,8 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use chordwright_server::{
-    churchtools_person_name, Can, ChangeState, ChurchTools, Hub, Member, ProposalStatus, Stats,
-    ROLES, USAGE_KINDS,
+    services::{self, Kind, KINDS},
+    Can, ChangeState, Hub, Member, ProposalStatus, Stats, ROLES, USAGE_KINDS,
 };
 use qrcodegen::{QrCode, QrCodeEcc};
 
@@ -561,6 +561,23 @@ pub struct Ui {
     pub secret: String,
 }
 
+fn service_kind(id: &str) -> Result<&'static Kind, String> {
+    services::kind(id).ok_or_else(|| "Diesen Dienst gibt es nicht.".into())
+}
+
+/// `<Dienst>-on` und `<Dienst>-off`.
+fn service_notice(code: &str) -> Option<String> {
+    let (id, state) = code.rsplit_once('-')?;
+    let name = services::kind(id)?.name;
+    match state {
+        "on" => Some(format!(
+            "Mit {name} verbunden. Die App holt das jetzt über diesen Server."
+        )),
+        "off" => Some(format!("Von {name} getrennt. Der Token ist gelöscht.")),
+        _ => None,
+    }
+}
+
 /// Eine Rückmeldung nach dem Abschicken, über `?m=` in der Adresse.
 fn notice(code: &str) -> Option<&'static str> {
     Some(match code {
@@ -575,10 +592,6 @@ fn notice(code: &str) -> Option<&'static str> {
         "ai-key" => "Schlüssel gespeichert. Die KI im Ablaufplaner läuft jetzt über diesen Server.",
         "ai-limits" => "Limits gespeichert.",
         "ai-off" => "Schlüssel entfernt. Die KI ist aus.",
-        "ct-on" => {
-            "Mit ChurchTools verbunden. Die App holt Termine und Songs jetzt über diesen Server."
-        }
-        "ct-off" => "Von ChurchTools getrennt. Der Token ist gelöscht.",
         "accepted" => "Übernommen. Die Änderungen stehen jetzt in der Bibliothek.",
         "partly" => "Teilweise übernommen. Was sich inzwischen geändert hat, ist offen geblieben.",
         "rejected" => "Abgelehnt. In der Bibliothek hat sich nichts geändert.",
@@ -804,7 +817,17 @@ impl Ui {
 
         let band = self.band_section(sel, person, &shown, chosen, now);
         let ki = self.ai_section(sel);
-        let ct = self.churchtools_section(sel);
+        let services: String = KINDS
+            .iter()
+            .map(|k| {
+                format!(
+                    "<h3 id=\"{}\">{}</h3>\n{}\n",
+                    k.id,
+                    k.name,
+                    self.service_section(sel, k)
+                )
+            })
+            .collect();
         let suggestions = self.proposals_section(sel, now);
         let usage = self.usage_section(sel, days, now);
 
@@ -916,7 +939,7 @@ impl Ui {
         // der Iframe rutscht aus dem Bild, es bleibt schwarz. `scrollTo`
         // bewegt nur dieses Fenster.
         let scroll = match to {
-            "band" | "vorschlaege" | "ki" | "churchtools" | "nutzung" => format!(
+            to if matches!(to, "band" | "vorschlaege" | "ki" | "nutzung") || service_kind(to).is_ok() => format!(
                 "<script>addEventListener('load',()=>{{const b=document.getElementById('{to}');if(b)scrollTo(0,b.getBoundingClientRect().top+scrollY-16)}})</script>\n"
             ),
             _ => String::new(),
@@ -932,7 +955,7 @@ impl Ui {
             "{HEAD}<header><h1>Chordwright Data</h1><p class=\"muted\">{sub}</p></header>\n{banner}\
              <h2>Bibliotheken</h2>\n<div class=\"libs\">\n{cards}{create}\n</div>\n\
              <article>\n<h2>{}</h2>\n{chips}\n<div class=\"steps\">\n{steps}\n</div>\n\
-             <h3 id=\"band\">Band</h3>\n{band}\n<h3 id=\"vorschlaege\">Vorschläge</h3>\n{suggestions}\n<h3 id=\"ki\">KI</h3>\n{ki}\n<h3 id=\"churchtools\">ChurchTools</h3>\n{ct}\n<h3>Zahlen</h3>\n{figures}\n<h3 id=\"nutzung\">Nutzung</h3>\n{usage}\n<h3>Verwalten</h3>\n{manage}\n</article>\n</main>\n{LOCAL_TIME}{SHARE}{scroll}</body>\n</html>\n",
+             <h3 id=\"band\">Band</h3>\n{band}\n<h3 id=\"vorschlaege\">Vorschläge</h3>\n{suggestions}\n<h3 id=\"ki\">KI</h3>\n{ki}\n{services}<h3>Zahlen</h3>\n{figures}\n<h3 id=\"nutzung\">Nutzung</h3>\n{usage}\n<h3>Verwalten</h3>\n{manage}\n</article>\n</main>\n{LOCAL_TIME}{SHARE}{scroll}</body>\n</html>\n",
             esc(&shown.name)
         )
     }
@@ -1531,58 +1554,81 @@ impl Ui {
         )
     }
 
-    /// ChurchTools: Adresse und Token, und wer in der Band welche Person dort
-    /// ist. Ohne Verbindung nur die Felder dafür.
-    fn churchtools_section(&self, sel: &str) -> String {
+    /// Ein verbundener Dienst: seine Einstellungen, und wer in der Band welche
+    /// Person dort ist. Ohne Verbindung nur die Felder dafür.
+    fn service_section(&self, sel: &str, kind: &Kind) -> String {
         let csrf = self.csrf();
         let id = esc(sel);
-        let hidden = format!("{csrf}<input type=\"hidden\" name=\"id\" value=\"{id}\">");
-        let current = self.registry.churchtools(sel);
+        let (service, name) = (kind.id, kind.name);
+        let hidden = format!(
+            "{csrf}<input type=\"hidden\" name=\"id\" value=\"{id}\"><input type=\"hidden\" name=\"service\" value=\"{service}\">"
+        );
+        let current = self
+            .registry
+            .service(sel, service)
+            .and_then(|saved| (kind.summary)(&saved));
         let connect = |label: &str| {
+            let fields: String = kind
+                .fields
+                .iter()
+                .map(|f| {
+                    let (typ, value, title) = if f.secret {
+                        (" type=\"password\"", String::new(), " title=\"Bleibt auf diesem Server: geht nie an die App und nie in eine Sicherung\"")
+                    } else {
+                        let address = current.as_ref().map(|c| c.address.as_str()).unwrap_or("");
+                        ("", format!(" value=\"{}\"", esc(address)), "")
+                    };
+                    format!(
+                        "<input name=\"{}\"{typ} required autocomplete=\"off\" placeholder=\"{}\"{value} aria-label=\"{}\"{title}>",
+                        f.name, f.placeholder, f.label
+                    )
+                })
+                .collect();
             format!(
-                "<form class=\"row\" method=\"post\" action=\"./\">{hidden}<input type=\"hidden\" name=\"do\" value=\"ct-save\">\
-                 <input name=\"url\" required autocomplete=\"off\" placeholder=\"gemeinde.church.tools\" value=\"{}\" aria-label=\"Adresse von ChurchTools\">\
-                 <input name=\"token\" type=\"password\" required autocomplete=\"off\" placeholder=\"Login-Token\" aria-label=\"Login-Token\" \
-                 title=\"Bleibt auf diesem Server: geht nie an die App und nie in eine Sicherung\"><button>{label}</button></form>",
-                esc(current.as_ref().map(|c| c.url.as_str()).unwrap_or(""))
+                "<form class=\"row\" method=\"post\" action=\"./\">{hidden}<input type=\"hidden\" name=\"do\" value=\"svc-save\">{fields}<button>{label}</button></form>"
             )
         };
-        let Some(ct) = current.as_ref() else {
+        let Some(saved) = current.as_ref() else {
             return format!(
-                "<p class=\"muted\">Mit der Adresse deiner ChurchTools-Instanz und dem Login-Token eines ChurchTools-Benutzers holt die App Termine, wer dabei Dienst hat, und Songs über diesen Server. \
-                 Den Token findest du in ChurchTools beim Benutzer unter <b>Berechtigungen → Login-Token</b>. Am besten ein eigener Benutzer, der nur lesen darf, was die Band braucht.</p>\n{}",
+                "<p class=\"muted\">{}</p>\n{}",
+                kind.intro,
                 connect("Verbinden")
             );
         };
-        let members = self.registry.members(sel);
-        let rows: String = members
-            .iter()
-            .map(|m| {
-                format!(
-                    "<li><form class=\"row\" method=\"post\" action=\"./\">{hidden}<input type=\"hidden\" name=\"do\" value=\"ct-person\"><input type=\"hidden\" name=\"p\" value=\"{}\">\
-                     <span style=\"flex:1 1 8em;align-self:center\">{}</span><input name=\"person\" type=\"number\" min=\"1\" value=\"{}\" placeholder=\"Person-ID\" style=\"flex:0 0 7em\" aria-label=\"ChurchTools-Person von {}\">\
-                     <button class=\"quiet\">Speichern</button></form></li>",
-                    esc(&m.id),
-                    esc(&m.name),
-                    m.churchtools.map(|p| p.to_string()).unwrap_or_default(),
-                    esc(&m.name)
-                )
-            })
-            .collect();
-        let people = if members.is_empty() {
-            "<p class=\"muted\">Noch niemand in der Band. Wer aufgenommen ist, lässt sich hier einer Person in ChurchTools zuordnen.</p>".to_string()
+        let people = if kind.person_hint.is_empty() {
+            String::new()
         } else {
-            format!(
-                "<p class=\"muted\">Wer ist wer in ChurchTools: die Nummer aus der Adresse der Person in ChurchTools. Dann weiß die App, wer bei einem Termin Dienst hat, und jeder Musiker sieht seine Termine.</p>\n<ul class=\"rows\">{rows}</ul>"
-            )
+            let members = self.registry.members(sel);
+            let rows: String = members
+                .iter()
+                .map(|m| {
+                    format!(
+                        "<li><form class=\"row\" method=\"post\" action=\"./\">{hidden}<input type=\"hidden\" name=\"do\" value=\"svc-person\"><input type=\"hidden\" name=\"p\" value=\"{}\">\
+                         <span style=\"flex:1 1 8em;align-self:center\">{}</span><input name=\"person\" value=\"{}\" placeholder=\"Person-ID\" style=\"flex:0 0 7em\" aria-label=\"{name}-Person von {}\">\
+                         <button class=\"quiet\">Speichern</button></form></li>",
+                        esc(&m.id),
+                        esc(&m.name),
+                        esc(&m.person(service).unwrap_or_default()),
+                        esc(&m.name)
+                    )
+                })
+                .collect();
+            if members.is_empty() {
+                format!("<p class=\"muted\">Noch niemand in der Band. Wer aufgenommen ist, lässt sich hier einer Person in {name} zuordnen.</p>")
+            } else {
+                format!(
+                    "<p class=\"muted\">Wer ist wer in {name}: {}. Dann weiß die App, wer bei einem Termin Dienst hat, und jeder Musiker sieht seine Termine.</p>\n<ul class=\"rows\">{rows}</ul>",
+                    kind.person_hint
+                )
+            }
         };
         format!(
             "<p><span class=\"value\">{}</span> <span class=\"muted\">· {} · Token {}</span></p>\n{people}\n{}\n\
-             <form class=\"row\" method=\"post\" action=\"./\" onsubmit=\"return confirm('Von ChurchTools trennen? Der Token wird gelöscht.')\">{hidden}<input type=\"hidden\" name=\"do\" value=\"ct-remove\">\
+             <form class=\"row\" method=\"post\" action=\"./\" onsubmit=\"return confirm('Von {name} trennen? Der Token wird gelöscht.')\">{hidden}<input type=\"hidden\" name=\"do\" value=\"svc-remove\">\
              <button class=\"quiet danger\">Trennen</button></form>",
-            esc(&ct.url),
-            esc(ct.user.as_deref().unwrap_or("verbunden")),
-            esc(&ct.masked()),
+            esc(&saved.address),
+            esc(saved.account.as_deref().unwrap_or("verbunden")),
+            esc(&saved.masked),
             connect("Token ersetzen")
         )
     }
@@ -1816,31 +1862,31 @@ impl Ui {
                 self.registry.remove_assistant(&id).map_err(fail)?;
                 Ok(format!("?i={id}&m=ai-off&to=ki"))
             }
-            "ct-save" => {
-                let mut ct = ChurchTools::new(&field("url"), &field("token")).map_err(fail)?;
-                let me = self.hub.churchtools_whoami(&ct).map_err(fail)?;
-                ct.user = Some(churchtools_person_name(&me));
-                self.registry.set_churchtools(&id, Some(ct)).map_err(fail)?;
-                Ok(format!("?i={id}&m=ct-on&to=churchtools"))
+            "svc-save" => {
+                let kind = service_kind(&field("service")).map_err(fail)?;
+                let settings = self.hub.connect_service(kind, &field).map_err(fail)?;
+                self.registry
+                    .set_service(&id, kind.id, Some(settings))
+                    .map_err(fail)?;
+                Ok(format!("?i={id}&m={0}-on&to={0}", kind.id))
             }
-            "ct-remove" => {
-                self.registry.set_churchtools(&id, None).map_err(fail)?;
-                Ok(format!("?i={id}&m=ct-off&to=churchtools"))
+            "svc-remove" => {
+                let kind = service_kind(&field("service")).map_err(fail)?;
+                self.registry
+                    .set_service(&id, kind.id, None)
+                    .map_err(fail)?;
+                Ok(format!("?i={id}&m={0}-off&to={0}", kind.id))
             }
-            "ct-person" => {
-                let in_churchtools = match field("person").trim() {
+            "svc-person" => {
+                let kind = service_kind(&field("service")).map_err(fail)?;
+                let at_service = match field("person").trim() {
                     "" => None,
-                    p => Some(
-                        p.parse::<u64>()
-                            .ok()
-                            .filter(|p| *p > 0)
-                            .ok_or_else(|| fail("Die Person-ID ist eine Zahl.".into()))?,
-                    ),
+                    p => Some((kind.person)(p).map_err(fail)?),
                 };
                 self.registry
-                    .set_member_churchtools(&id, &person, in_churchtools)
+                    .set_member_person(&id, &person, kind.id, at_service)
                     .map_err(fail)?;
-                Ok(format!("?i={id}&p={person}&m=saved&to=churchtools"))
+                Ok(format!("?i={id}&p={person}&m=saved&to={}", kind.id))
             }
             "proposal-accept" => {
                 let keys = form_fields(body, "key");
@@ -2252,7 +2298,11 @@ fn answer(mut stream: TcpStream, ui: &Ui) {
         .and_then(|d| d.parse::<usize>().ok())
         .unwrap_or(usize::MAX);
     let id = param("i").unwrap_or_default();
-    let message = param("m").and_then(|m| notice(&m));
+    let message = param("m").and_then(|m| {
+        notice(&m)
+            .map(str::to_string)
+            .or_else(|| service_notice(&m))
+    });
     respond(
         &mut stream,
         "200 OK",
@@ -2261,7 +2311,7 @@ fn answer(mut stream: TcpStream, ui: &Ui) {
             &id,
             &param("p").unwrap_or_default(),
             pick,
-            message,
+            message.as_deref(),
             None,
             param("to").as_deref().unwrap_or_default(),
             param("u").and_then(|u| u.parse().ok()).unwrap_or(7),
@@ -2353,6 +2403,7 @@ mod tests {
 
     #[test]
     fn the_churchtools_section() {
+        use chordwright_server::services::churchtools;
         use chordwright_server::{Options, Server};
         use std::io::{BufRead, BufReader};
         // ChurchTools: who the token is; a wrong one is the anonymous user.
@@ -2425,21 +2476,25 @@ mod tests {
             secret: "s".into(),
         };
         let first = ui(&registry);
-        assert!(first.churchtools_section("").contains("Verbinden"));
+        assert!(first
+            .service_section("", &churchtools::KIND)
+            .contains("Verbinden"));
         let url = format!("http%3A%2F%2F127.0.0.1%3A{ct_port}%2Fapi");
         let save = |ui: &Ui, token: &str| {
-            ui.act(&format!("csrf=s&id=&do=ct-save&url={url}&token={token}"))
+            ui.act(&format!(
+                "csrf=s&id=&do=svc-save&service=churchtools&url={url}&token={token}"
+            ))
         };
         let wrong = save(&first, "falsches-token-1").unwrap_err().1;
         assert!(wrong.contains("nimmt den Token nicht an"), "{wrong}");
-        assert!(registry.churchtools("").is_none());
+        assert!(registry.service("", "churchtools").is_none());
         assert_eq!(
             save(&first, "gutes-token-123").unwrap(),
-            "?i=&m=ct-on&to=churchtools"
+            "?i=&m=churchtools-on&to=churchtools"
         );
-        let ct = registry.churchtools("").unwrap();
-        assert_eq!(ct.url, format!("http://127.0.0.1:{ct_port}"));
-        assert_eq!(ct.user.as_deref(), Some("Anna Berg"));
+        let ct = registry.service("", "churchtools").unwrap();
+        assert_eq!(ct["url"], format!("http://127.0.0.1:{ct_port}"));
+        assert_eq!(ct["user"], "Anna Berg");
 
         // Who is who: a musician, then a second one may not be the same person.
         let m = registry
@@ -2449,12 +2504,14 @@ mod tests {
             .add_member("", "Max", &[], Can::Read, true, 0, now_ms())
             .unwrap();
         let person = |ui: &Ui, who: &str, p: &str| {
-            ui.act(&format!("csrf=s&id=&do=ct-person&p={who}&person={p}"))
+            ui.act(&format!(
+                "csrf=s&id=&do=svc-person&service=churchtools&p={who}&person={p}"
+            ))
         };
         person(&first, &m.id, "11").unwrap();
         assert!(person(&first, &n.id, "11").is_err());
         assert!(person(&first, &n.id, "elf").is_err());
-        let page = first.churchtools_section("");
+        let page = first.service_section("", &churchtools::KIND);
         assert!(
             page.contains("Anna Berg") && page.contains("…-123") && page.contains("value=\"11\"")
         );
@@ -2465,21 +2522,26 @@ mod tests {
 
         // After a restart all of it is still there.
         let again = open();
-        assert_eq!(again.churchtools("").unwrap().token, "gutes-token-123");
+        assert_eq!(
+            again.service("", "churchtools").unwrap()["token"],
+            "gutes-token-123"
+        );
         assert_eq!(
             again
                 .members("")
                 .iter()
                 .find(|x| x.id == m.id)
                 .unwrap()
-                .churchtools,
-            Some(11)
+                .person("churchtools"),
+            Some("11".into())
         );
         let second = ui(&again);
         person(&second, &m.id, "").unwrap();
-        assert_eq!(again.members("")[0].churchtools, None);
-        second.act("csrf=s&id=&do=ct-remove").unwrap();
-        assert!(again.churchtools("").is_none());
+        assert_eq!(again.members("")[0].person("churchtools"), None);
+        second
+            .act("csrf=s&id=&do=svc-remove&service=churchtools")
+            .unwrap();
+        assert!(again.service("", "churchtools").is_none());
         drop(server);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -2992,7 +3054,7 @@ mod tests {
             plays: true,
             arrangements: vec![],
             groups: vec![],
-            churchtools: None,
+            people: Default::default(),
         };
         let mut list = vec![
             m("zoe", Can::Read),

@@ -41,7 +41,8 @@
 //!   DELETE /api/messages/:id       → its sender or the owner removes it
 //!   GET    /api/band               → { roles, members: [{ id, name, roles, groups }], me }
 //!   POST   /api/assistant          → the AI assistant, with the library's key (assistant.rs)
-//!   GET    /api/churchtools/…      → dates, services and songs from ChurchTools, with the library's token (churchtools.rs)
+//!   GET    /api/services/…         → dates, people and songs from a connected service, with the library's access (services)
+//!   GET    /api/churchtools/…      → the same as ChurchTools answers it, for older apps (services/churchtools.rs)
 //!
 //! Started with `stage_only`, the server answers only /api/health (with
 //! `stageOnly`), /api/time, /api/stage…, /api/events, /api/pair and /ca.crt;
@@ -58,7 +59,7 @@
 //! record is no longer what the writer saw, nothing changes and the answer is
 //! 412 with what is there now.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::convert::Infallible;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -77,12 +78,13 @@ use tokio::sync::mpsc;
 
 use crate::assistant::{self, Asker, Desk};
 use crate::backups::Backups;
-use crate::churchtools::{self, ChurchTools};
 use crate::journal::{Journal, Written};
 use crate::messages::{self, Messages};
 use crate::pairing::{Attempt, Pairing};
 use crate::proposals::{self, Author, Proposals, Status};
 use crate::push;
+use crate::services::churchtools::{self, ChurchTools};
+use crate::services::{self, Service};
 use crate::site::{self, Site};
 use crate::stage::{clean_room, Answer, Stage};
 use crate::store::{is_database, is_valid_key, key_for_path, Expect, Outcome, Store, DATABASES};
@@ -182,8 +184,8 @@ pub struct Shared {
     pub members: RwLock<Vec<Member>>,
     /// The assistant: its key and limits, today's counts, the log.
     pub desk: Arc<Desk>,
-    /// ChurchTools: its address and token (churchtools.rs).
-    pub churchtools: RwLock<Option<ChurchTools>>,
+    /// The connected services by id (services).
+    pub services: RwLock<BTreeMap<String, Arc<dyn Service>>>,
     pub store: Store,
     pub backups: Backups,
     pub journal: Journal,
@@ -227,12 +229,20 @@ impl Access {
     }
 }
 
-/// A musician as the band sees them, without their token; `churchtools`
-/// only when they are linked to a person there.
+/// A musician as the band sees them, without their token; `people` (and, for
+/// older apps, `churchtools`) only when they are linked to a person somewhere.
 fn public(m: &Member) -> Value {
     let mut v = json!({ "id": m.id, "name": m.name, "roles": m.roles, "can": m.can, "plays": m.plays, "arrangements": m.arrangements, "groups": m.groups });
-    if let Some(p) = m.churchtools {
-        v["churchtools"] = json!(p);
+    let people: serde_json::Map<String, Value> = m
+        .people
+        .keys()
+        .filter_map(|service| Some((service.clone(), json!(m.person(service)?))))
+        .collect();
+    if !people.is_empty() {
+        v["people"] = Value::Object(people);
+    }
+    if let Some(p) = m.people.get(churchtools::ID) {
+        v[churchtools::ID] = p.clone();
     }
     v
 }
@@ -259,11 +269,22 @@ impl Shared {
         self.listeners.drop_members();
     }
 
-    pub fn churchtools(&self) -> Option<ChurchTools> {
-        self.churchtools
+    pub fn service(&self, id: &str) -> Option<Arc<dyn Service>> {
+        self.services
             .read()
             .unwrap_or_else(|e| e.into_inner())
-            .clone()
+            .get(id)
+            .cloned()
+    }
+
+    /// What is turned on, for `/api/health` and `/api/services`.
+    pub fn service_infos(&self) -> Value {
+        let all = self.services.read().unwrap_or_else(|e| e.into_inner());
+        json!(all.values().map(|s| s.info()).collect::<Vec<_>>())
+    }
+
+    pub fn churchtools(&self) -> Option<Arc<ChurchTools>> {
+        ChurchTools::of(self.service(churchtools::ID))
     }
 
     /// Who asks the assistant, with their daily limit.
@@ -495,8 +516,8 @@ fn kind_of(part: Option<&str>, method: &Method) -> &'static str {
         Some("health" | "time") => "check",
         Some("stage") => "stage",
         Some("assistant") => "assistant",
-        Some("churchtools") if method == Method::GET => "read",
-        Some("churchtools") => "write",
+        Some("churchtools" | "services") if method == Method::GET => "read",
+        Some("churchtools" | "services") => "write",
         Some("backups") => "backups",
         Some("audio") if method == Method::GET || method == Method::HEAD => "read",
         Some("audio") => "write",
@@ -658,6 +679,7 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
                 "audio": true,
                 "assistant": s.desk.config().is_some(),
                 "churchtools": s.churchtools().is_some(),
+                "services": s.service_infos(),
         });
         // Only the stage: no library behind this token, and nothing that
         // would make an app look for one.
@@ -675,6 +697,7 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
                 health[flag] = json!(false);
             }
             health["databases"] = json!([]);
+            health["services"] = json!([]);
             health["stageOnly"] = json!(true);
             if let Some(o) = health.as_object_mut() {
                 o.remove("dir");
@@ -993,42 +1016,64 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
             };
         }
         Some("assistant") => return error(405, "method not allowed"),
-        Some("churchtools") if method == Method::GET => {
+        Some("services") if parts.len() == 2 && method == Method::GET => {
+            return send(200, json!({ "services": s.service_infos() }));
+        }
+        Some("services" | "churchtools") if method == Method::GET => {
             let members = s.members();
-            let answer = churchtools::answer(
-                s.churchtools(),
-                &members,
-                access.member(),
-                &parts[2..],
-                &query,
-            )
-            .await;
+            let answer = if parts[1] == churchtools::ID {
+                churchtools::legacy(
+                    s.churchtools().map(|c| c.as_ref().clone()),
+                    &members,
+                    access.member(),
+                    &parts[2..],
+                    &query,
+                )
+                .await
+            } else {
+                services::answer(
+                    s.service(parts.get(2).map(String::as_str).unwrap_or("")),
+                    &members,
+                    access.member(),
+                    &parts[3..],
+                    &query,
+                )
+                .await
+            };
             return match answer {
-                Ok(churchtools::Answer::Json(v)) => send(200, v),
-                Ok(churchtools::Answer::File { content_type, body }) => Response::builder()
-                    .status(200)
-                    .header("content-type", content_type)
-                    .header("access-control-allow-origin", "*")
-                    .header("cache-control", "no-store")
-                    .body(Full::new(body).boxed())
-                    .expect("valid response"),
+                Ok(services::Answer::Json(v)) => send(200, v),
+                Ok(services::Answer::File(services::File { content_type, body })) => {
+                    Response::builder()
+                        .status(200)
+                        .header("content-type", content_type)
+                        .header("access-control-allow-origin", "*")
+                        .header("cache-control", "no-store")
+                        .body(Full::new(body).boxed())
+                        .expect("valid response")
+                }
                 Err(no) => send(no.status, no.body),
             };
         }
-        Some("churchtools") if method == Method::POST => {
+        Some("services" | "churchtools") if method == Method::POST => {
             let limited = http_body_util::Limited::new(req.into_body(), 1 << 20);
             let body = match limited.collect().await {
                 Ok(b) => serde_json::from_slice::<Value>(&b.to_bytes()).unwrap_or(Value::Null),
                 Err(_) => return error(413, "too large"),
             };
-            let answer =
-                churchtools::write(s.churchtools(), access.member(), &parts[2..], &body).await;
+            let answer = if parts[1] == churchtools::ID {
+                churchtools::legacy_write(s.churchtools(), access.member(), &parts[2..], &body)
+                    .await
+            } else {
+                let id = parts.get(2).map(String::as_str).unwrap_or("");
+                let rest = parts.get(3..).unwrap_or_default();
+                services::write(s.service(id), access.member(), rest, &body).await
+            };
             return match answer {
                 Ok(v) => send(200, v),
                 Err(no) => send(no.status, no.body),
             };
         }
-        Some("churchtools") => return error(405, "method not allowed"),
+        Some("services" | "churchtools") => return error(405, "method not allowed"),
         Some("proposals") => return proposals_route(&s, req, &parts[2..], &access).await,
         Some("messages") => return messages_route(&s, req, &parts[2..], &access).await,
         Some("push") => return push_route(&s, req, &parts[2..], &access).await,

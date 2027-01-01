@@ -15,7 +15,7 @@
 //! (`Assistant` im Server), samt Tageslimit; er geht nie an die App und nie
 //! in eine Sicherung.
 //!
-//! Ebenso die Anbindung an ChurchTools (`ChurchTools` im Server): Adresse
+//! Ebenso die verbundenen Dienste (`services`, z. B. ChurchTools): Adresse
 //! und Login-Token, und bei jedem Musiker, welche Person er dort ist.
 //!
 //! Entfernen nimmt sie nur aus dem Dienst; der Ordner bleibt. Wer später eine
@@ -24,11 +24,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use chordwright_server::services::{kind, KINDS};
 use chordwright_server::{
-    is_instance_id, looks_like_assistant_key, Assistant, Can, ChurchTools, Hub, Library, Member,
-    ROLES,
+    is_instance_id, looks_like_assistant_key, Assistant, Can, Hub, Library, Member, ROLES,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Entry {
@@ -41,8 +43,10 @@ pub struct Entry {
     pub members: Vec<Member>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assistant: Option<Assistant>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub churchtools: Option<ChurchTools>,
+    /// Die Einstellungen der verbundenen Dienste je Kennung (`services`),
+    /// z. B. `"churchtools": { url, token }` — neben den übrigen Feldern.
+    #[serde(flatten)]
+    pub services: Services,
     /// Selbst angelegt, mit einem Einladungscode (signup.rs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hosted: Option<Hosted>,
@@ -69,9 +73,9 @@ struct File {
     /// Die KI der Hauptbibliothek.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     assistant: Option<Assistant>,
-    /// ChurchTools der Hauptbibliothek.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    churchtools: Option<ChurchTools>,
+    /// Die Dienste der Hauptbibliothek.
+    #[serde(flatten)]
+    services: Services,
 }
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -90,7 +94,17 @@ pub struct Registry {
     /// Ebenso.
     main_assistant: Mutex<Option<Assistant>>,
     /// Ebenso.
-    main_churchtools: Mutex<Option<ChurchTools>>,
+    main_services: Mutex<Services>,
+}
+
+/// Je Dienst seine Einstellungen; unbekannte Schlüssel bleiben stehen.
+pub type Services = BTreeMap<String, Value>;
+
+/// Schaltet ein, wozu ein Modul gespeicherte Einstellungen hat.
+fn serve_services(hub: &Hub, lib: Option<&str>, saved: &Services) {
+    for kind in KINDS {
+        hub.set_service(lib, kind.id, saved.get(kind.id).and_then(kind.load));
+    }
 }
 
 /// Aus einem Namen eine id: klein, Umlaute ausgeschrieben, alles andere `-`.
@@ -187,7 +201,7 @@ impl Registry {
             .unwrap_or_default();
         hub.set_members(None, saved.members.clone());
         hub.set_assistant(None, saved.assistant.clone());
-        hub.set_churchtools(None, saved.churchtools.clone());
+        serve_services(&hub, None, &saved.services);
         let list = saved
             .instances
             .into_iter()
@@ -203,7 +217,7 @@ impl Registry {
             list: Mutex::new(Vec::new()),
             main_members: Mutex::new(saved.members),
             main_assistant: Mutex::new(saved.assistant),
-            main_churchtools: Mutex::new(saved.churchtools),
+            main_services: Mutex::new(saved.services),
         };
         for entry in &list {
             if let Err(e) = registry.serve(entry) {
@@ -237,8 +251,7 @@ impl Registry {
         self.hub.set_members(Some(&entry.id), entry.members.clone());
         self.hub
             .set_assistant(Some(&entry.id), entry.assistant.clone());
-        self.hub
-            .set_churchtools(Some(&entry.id), entry.churchtools.clone());
+        serve_services(&self.hub, Some(&entry.id), &entry.services);
         Ok(())
     }
 
@@ -249,12 +262,12 @@ impl Registry {
     fn save(&self, list: &[Entry]) -> Result<(), String> {
         let members = self.main_members().clone();
         let assistant = self.main_assistant().clone();
-        let churchtools = self.main_churchtools().clone();
+        let services = self.main_services().clone();
         let text = serde_json::to_string_pretty(&File {
             instances: list.to_vec(),
             members,
             assistant,
-            churchtools,
+            services,
         })
         .map_err(|e| e.to_string())?;
         let tmp = self.file.with_extension("json.tmp");
@@ -290,7 +303,7 @@ impl Registry {
             token: new_token()?,
             members: Vec::new(),
             assistant: None,
-            churchtools: None,
+            services: Services::new(),
             hosted: None,
         };
         self.serve(&entry)?;
@@ -341,7 +354,7 @@ impl Registry {
             token: new_token()?,
             members: Vec::new(),
             assistant: None,
-            churchtools: None,
+            services: Services::new(),
             hosted: Some(Hosted {
                 email: email.to_string(),
                 created_at: now,
@@ -500,7 +513,7 @@ impl Registry {
                 ai: None,
                 arrangements: Vec::new(),
                 groups: vec![],
-                churchtools: None,
+                people: Default::default(),
             };
             members.push(member.clone());
             Ok(member)
@@ -726,76 +739,92 @@ impl Registry {
         Ok(())
     }
 
-    fn main_churchtools(&self) -> std::sync::MutexGuard<'_, Option<ChurchTools>> {
-        self.main_churchtools
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+    fn main_services(&self) -> std::sync::MutexGuard<'_, Services> {
+        self.main_services.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// ChurchTools einer Bibliothek; `lib` leer: das der Hauptbibliothek.
-    pub fn churchtools(&self, lib: &str) -> Option<ChurchTools> {
+    /// Was von Dienst `service` in einer Bibliothek gespeichert ist; `lib`
+    /// leer: die Hauptbibliothek.
+    pub fn service(&self, lib: &str, service: &str) -> Option<Value> {
         if lib.is_empty() {
-            return self.main_churchtools().clone();
+            return self.main_services().get(service).cloned();
         }
         let list = self.lock();
         list.iter()
             .find(|e| e.id == lib)
-            .and_then(|e| e.churchtools.clone())
+            .and_then(|e| e.services.get(service).cloned())
     }
 
-    /// Adresse und Token, wie sie sind (geprüft hat sie der Aufrufer); None: aus.
-    pub fn set_churchtools(
+    /// Die Einstellungen, wie sie sind (geprüft hat sie der Aufrufer); None: aus.
+    pub fn set_service(
         &self,
         lib: &str,
-        churchtools: Option<ChurchTools>,
+        service: &str,
+        settings: Option<Value>,
     ) -> Result<(), String> {
+        let kind = kind(service).ok_or("Diesen Dienst gibt es nicht.")?;
         let mut list = self.lock();
         let old = if lib.is_empty() {
-            self.main_churchtools().clone()
+            self.main_services().get(service).cloned()
         } else {
             list.iter()
                 .find(|e| e.id == lib)
                 .ok_or("Diese Bibliothek gibt es nicht.")?
-                .churchtools
-                .clone()
+                .services
+                .get(service)
+                .cloned()
         };
-        let put = |list: &mut Vec<Entry>, c: Option<ChurchTools>| {
+        let put = |list: &mut Vec<Entry>, value: Option<Value>| {
+            let change = |all: &mut Services| match value {
+                Some(v) => {
+                    all.insert(service.to_string(), v);
+                }
+                None => {
+                    all.remove(service);
+                }
+            };
             if lib.is_empty() {
-                *self.main_churchtools() = c;
+                change(&mut self.main_services());
             } else if let Some(e) = list.iter_mut().find(|e| e.id == lib) {
-                e.churchtools = c;
+                change(&mut e.services);
             }
         };
-        put(&mut list, churchtools.clone());
+        put(&mut list, settings.clone());
         if let Err(e) = self.save(&list) {
             put(&mut list, old);
             return Err(e);
         }
-        self.hub
-            .set_churchtools((!lib.is_empty()).then_some(lib), churchtools);
+        self.hub.set_service(
+            (!lib.is_empty()).then_some(lib),
+            kind.id,
+            settings.as_ref().and_then(kind.load),
+        );
         Ok(())
     }
 
-    /// Welche Person ein Musiker in ChurchTools ist; None: keine.
-    pub fn set_member_churchtools(
+    /// Welche Person ein Musiker bei einem Dienst ist; None: keine.
+    pub fn set_member_person(
         &self,
         lib: &str,
         id: &str,
-        person: Option<u64>,
+        service: &str,
+        person: Option<Value>,
     ) -> Result<(), String> {
+        let name = kind(service).ok_or("Diesen Dienst gibt es nicht.")?.name;
         self.change_members(lib, |members| {
-            if let Some(p) = person {
+            if let Some(p) = &person {
                 if let Some(other) = members
                     .iter()
-                    .find(|m| m.id != id && m.churchtools == Some(p))
+                    .find(|m| m.id != id && m.people.get(service) == Some(p))
                 {
-                    return Err(format!(
-                        "{} ist schon diese Person in ChurchTools.",
-                        other.name
-                    ));
+                    return Err(format!("{} ist schon diese Person in {name}.", other.name));
                 }
             }
-            find_member(members, id)?.churchtools = person;
+            let people = &mut find_member(members, id)?.people;
+            match person {
+                Some(p) => people.insert(service.to_string(), p),
+                None => people.remove(service),
+            };
             Ok(())
         })
     }

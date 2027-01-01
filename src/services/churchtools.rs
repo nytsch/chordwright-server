@@ -1,4 +1,7 @@
-//! ChurchTools, through the server: dates, who serves at them, songs.
+//! The ChurchTools module (`services`): dates, who serves at them, songs,
+//! agendas. It translates ChurchTools' answers into the server's own shape; the
+//! `/api/churchtools/…` routes below hand them on as they are, for apps that
+//! know only those (`legacy`).
 //!
 //! A library can be given the address of a ChurchTools instance and a login
 //! token of a ChurchTools user (`ChurchTools`, kept with the members in the
@@ -42,7 +45,9 @@
 //! says no 502 `{ error: "upstream", reason: "token" | "failed" | "unreachable" }`,
 //! and 404 when it has no such thing.
 
+use std::any::Any;
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -51,6 +56,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::outbound::{self, endpoint_of, Reply};
+use crate::services::{
+    self, refuse, Agenda, AgendaItem, AgendaSong, Arrangement, Duty, Event, Field, File, Info,
+    Kind, Page, Query, Refusal, Service, Song, SongFile, Summary,
+};
 use crate::Member;
 
 /// One request to ChurchTools.
@@ -141,20 +150,6 @@ pub fn clean_url(text: &str) -> Result<String, String> {
     Ok(format!("{scheme}://{authority}{prefix}"))
 }
 
-/// What went wrong, as `{ status, body }` for the app.
-#[derive(Debug)]
-pub struct Refusal {
-    pub status: u16,
-    pub body: Value,
-}
-
-fn refuse(status: u16, error: &str) -> Refusal {
-    Refusal {
-        status,
-        body: json!({ "error": error }),
-    }
-}
-
 fn upstream(reason: &str) -> Refusal {
     Refusal {
         status: 502,
@@ -169,16 +164,6 @@ fn upstream_status(status: u16) -> Refusal {
         status: 502,
         body: json!({ "error": "upstream", "reason": "failed", "status": status }),
     }
-}
-
-/// What the app gets.
-pub enum Answer {
-    Json(Value),
-    /// A file, as ChurchTools sent it.
-    File {
-        content_type: String,
-        body: Bytes,
-    },
 }
 
 /// `a b/ä` → `a%20b%2F%C3%A4`.
@@ -282,10 +267,7 @@ fn members_by_person(members: &[Member]) -> impl Fn(i64) -> Option<String> + Syn
     move |person| {
         members
             .iter()
-            .find(|m| {
-                m.churchtools
-                    .is_some_and(|p| i64::try_from(p) == Ok(person))
-            })
+            .find(|m| m.person(ID) == Some(person.to_string()))
             .map(|m| m.id.clone())
     }
 }
@@ -331,16 +313,6 @@ fn serves(event: &Value, person: i64) -> bool {
         .any(|s| s["personId"].as_i64() == Some(person))
 }
 
-fn is_date(s: &str) -> bool {
-    let b = s.as_bytes();
-    b.len() == 10
-        && b[4] == b'-'
-        && b[7] == b'-'
-        && b.iter()
-            .enumerate()
-            .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
-}
-
 fn is_id(s: &str) -> bool {
     (1..=12).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())
 }
@@ -351,7 +323,7 @@ fn paging(param: &dyn Fn(&str) -> Option<String>, dates: bool) -> Result<String,
     if dates {
         for name in ["from", "to"] {
             if let Some(d) = param(name) {
-                if !is_date(&d) {
+                if !services::is_date(&d) {
                     return Err(refuse(400, "dates as YYYY-MM-DD"));
                 }
                 out.push_str(&format!("&{name}={d}"));
@@ -435,7 +407,7 @@ fn remember(jar: &mut Vec<String>, set: &[String]) {
     }
 }
 
-async fn file_reply(config: &ChurchTools, path: &str) -> Result<Answer, Refusal> {
+async fn file_reply(config: &ChurchTools, path: &str) -> Result<services::Answer, Refusal> {
     let mut path = path.to_string();
     let mut cookies: Vec<String> = Vec::new();
     let mut reply = get_raw(config, &path, false, &cookies).await?;
@@ -454,16 +426,16 @@ async fn file_reply(config: &ChurchTools, path: &str) -> Result<Answer, Refusal>
         reply = get_raw(config, &path, false, &cookies).await?;
     }
     let reply = checked(reply, &path)?;
-    Ok(Answer::File {
+    Ok(services::Answer::File(File {
         content_type: reply
             .content_type
             .unwrap_or_else(|| "application/octet-stream".into()),
         body: reply.body,
-    })
+    }))
 }
 
 /// `GET file?url=` for the owner and who leads: any file of this instance.
-async fn file(config: &ChurchTools, url: Option<String>) -> Result<Answer, Refusal> {
+async fn file(config: &ChurchTools, url: Option<String>) -> Result<services::Answer, Refusal> {
     let url = url.ok_or_else(|| refuse(400, "url missing"))?;
     let path =
         file_path(config, &url).ok_or_else(|| refuse(400, "not a file of this ChurchTools"))?;
@@ -471,7 +443,10 @@ async fn file(config: &ChurchTools, url: Option<String>) -> Result<Answer, Refus
 }
 
 /// The same for a musician: only a file of an arrangement.
-async fn file_of_arrangement(config: &ChurchTools, url: Option<String>) -> Result<Answer, Refusal> {
+async fn file_of_arrangement(
+    config: &ChurchTools,
+    url: Option<String>,
+) -> Result<services::Answer, Refusal> {
     let url = url.ok_or_else(|| refuse(400, "url missing"))?;
     let path =
         file_path(config, &url).ok_or_else(|| refuse(400, "not a file of this ChurchTools"))?;
@@ -481,15 +456,15 @@ async fn file_of_arrangement(config: &ChurchTools, url: Option<String>) -> Resul
     file_reply(config, path).await
 }
 
-/// One request of the app to `/api/churchtools/<parts>`. `caller`: None the
-/// owner, else the musician.
-pub async fn answer(
+/// One request of an older app to `/api/churchtools/<parts>`: ChurchTools' own
+/// answers. `caller`: None the owner, else the musician.
+pub async fn legacy(
     config: Option<ChurchTools>,
     members: &[Member],
     caller: Option<&Member>,
     parts: &[String],
     query: &[(String, String)],
-) -> Result<Answer, Refusal> {
+) -> Result<services::Answer, Refusal> {
     let param = |name: &str| {
         query
             .iter()
@@ -502,13 +477,13 @@ pub async fn answer(
     let leads = caller.is_none_or(|m| m.can.leads());
     if part(0) == Some("mine") && parts.len() == 1 {
         let person = caller
-            .and_then(|m| m.churchtools)
-            .and_then(|p| i64::try_from(p).ok())
+            .and_then(|m| m.person(ID))
+            .and_then(|p| p.parse::<i64>().ok())
             .ok_or_else(|| refuse(404, "no person"))?;
         let query = paging(&param, true)?;
         return events(&config, &member_of, &query, Some(person))
             .await
-            .map(Answer::Json);
+            .map(services::Answer::Json);
     }
     // A file of a song's arrangement is for everyone who plays: what a set
     // block links to has to open on stage, whoever holds the phone.
@@ -567,93 +542,7 @@ pub async fn answer(
         (Some("file"), None, 1) => return file(&config, param("url")).await,
         _ => return Err(refuse(404, "not found")),
     };
-    Ok(Answer::Json(json))
-}
-
-/// Most songs one set may put into an agenda at once.
-const MAX_SONGS: usize = 100;
-
-/// `Großer Gott, wir loben Dich!` → `großer gott wir loben dich`: how a title
-/// in a set is matched to a song in ChurchTools.
-pub fn title_key(title: &str) -> String {
-    title
-        .chars()
-        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
-        .collect::<String>()
-        .to_lowercase()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-/// Of a page of ChurchTools' songs, the one called `title`, with the
-/// arrangement it would bring: the default one, else the first.
-fn match_song(songs: &Value, title: &str) -> Option<Value> {
-    let key = title_key(title);
-    let song = songs
-        .as_array()?
-        .iter()
-        .find(|s| title_key(s["name"].as_str().unwrap_or("")) == key)?;
-    let arrangement = song["arrangements"]
-        .as_array()
-        .and_then(|a| a.iter().find(|a| a["isDefault"] == true).or(a.first()))
-        .cloned()
-        .unwrap_or(Value::Null);
-    Some(json!({
-        "id": song["id"],
-        "name": song["name"],
-        "arrangementId": arrangement["id"],
-        "arrangement": arrangement["name"],
-    }))
-}
-
-/// What a set would do to an agenda: each song of the set `add`, `present`
-/// (the agenda has that song already, or the set has it twice) or `missing`
-/// (no song of that title in ChurchTools, or one without an arrangement).
-/// `found`: per title what `match_song` gave. Nothing in the agenda is
-/// changed or taken out.
-pub fn plan_agenda(agenda: &Value, titles: &[String], found: &[Option<Value>]) -> Value {
-    let items = agenda["items"].as_array().cloned().unwrap_or_default();
-    let mut there: Vec<i64> = items
-        .iter()
-        .filter(|i| i["type"] == "song")
-        .filter_map(|i| i["song"]["songId"].as_i64())
-        .collect();
-    let songs: Vec<Value> = titles
-        .iter()
-        .zip(found)
-        .map(|(title, song)| match song {
-            None => json!({ "title": title, "status": "missing" }),
-            Some(song) => {
-                let id = song["id"].as_i64().unwrap_or(0);
-                let status = if there.contains(&id) {
-                    "present"
-                } else if song["arrangementId"].is_null() {
-                    "missing"
-                } else {
-                    there.push(id);
-                    "add"
-                };
-                json!({ "title": title, "status": status, "song": song })
-            }
-        })
-        .collect();
-    // New songs go after the last song of the agenda, else at its end.
-    let after = items
-        .iter()
-        .rev()
-        .find(|i| i["type"] == "song")
-        .or(items.last());
-    json!({
-        "agenda": {
-            "id": agenda["id"],
-            "name": agenda["name"],
-            "locked": agenda["isLocked"] == true,
-            "items": items.len(),
-        },
-        "after": after.map(|i| json!({ "id": i["id"], "title": i["title"] })),
-        "songs": songs,
-    })
+    Ok(services::Answer::Json(json))
 }
 
 /// One write to ChurchTools: `POST` with a JSON body.
@@ -684,76 +573,10 @@ async fn post_json(config: &ChurchTools, path: &str, body: &Value) -> Result<Val
     Ok(checked(reply, path)?.json())
 }
 
-/// `POST events/:id/agenda { songs: [{ title }], write }`: the songs of a set
-/// into the agenda of a date that already has one. Without `write` only what
-/// would happen (`plan_agenda`); with it the songs marked `add` go in, in the
-/// set's order, and `written` says how many.
-async fn to_agenda(config: &ChurchTools, id: &str, body: &Value) -> Result<Value, Refusal> {
-    let titles: Vec<String> = body["songs"]
-        .as_array()
-        .ok_or_else(|| refuse(400, "songs missing"))?
-        .iter()
-        .filter_map(|s| s["title"].as_str())
-        .map(|t| t.trim().chars().take(200).collect::<String>())
-        .filter(|t| !t.is_empty())
-        .collect();
-    if titles.is_empty() {
-        return Err(refuse(400, "songs missing"));
-    }
-    if titles.len() > MAX_SONGS {
-        return Err(refuse(400, "too many songs"));
-    }
-    let agenda = match get_json(config, &format!("/api/events/{id}/agenda")).await {
-        Ok(a) if !a["data"].is_null() => a["data"].clone(),
-        Ok(_) => return Err(refuse(404, "no agenda")),
-        Err(no) if no.status == 404 => return Err(refuse(404, "no agenda")),
-        Err(no) => return Err(no),
-    };
-    let mut found = Vec::with_capacity(titles.len());
-    for title in &titles {
-        let songs = get_json(config, &format!("/api/songs?name={}&limit=50", enc(title))).await?;
-        found.push(match_song(&songs["data"], title));
-    }
-    let mut plan = plan_agenda(&agenda, &titles, &found);
-    if body["write"] != true {
-        return Ok(plan);
-    }
-    if plan["agenda"]["locked"] == true {
-        return Err(refuse(409, "agenda locked"));
-    }
-    let mut after = plan["after"]["id"].as_i64();
-    let mut written = 0;
-    for entry in plan["songs"].as_array().cloned().unwrap_or_default() {
-        if entry["status"] != "add" {
-            continue;
-        }
-        let path = match after {
-            Some(a) => format!("/api/events/{id}/agenda/items?after_id={a}"),
-            None => format!("/api/events/{id}/agenda/items"),
-        };
-        let item = json!({
-            "type": "song",
-            "arrangementId": entry["song"]["arrangementId"],
-            "title": entry["song"]["name"],
-        });
-        match post_json(config, &path, &item).await {
-            Ok(made) => after = made["data"]["id"].as_i64().or(after),
-            // What went in stays in; the app hears how far it got.
-            Err(mut no) => {
-                no.body["written"] = json!(written);
-                return Err(no);
-            }
-        }
-        written += 1;
-    }
-    plan["written"] = json!(written);
-    Ok(plan)
-}
-
-/// A write of the app to `/api/churchtools/<parts>`: only
-/// `events/:id/agenda` (`to_agenda`), only for the owner and who leads.
-pub async fn write(
-    config: Option<ChurchTools>,
+/// A write of an older app: only `events/:id/agenda`, only for the owner and
+/// who leads, with ChurchTools' numbers in the answer.
+pub async fn legacy_write(
+    config: Option<Arc<ChurchTools>>,
     caller: Option<&Member>,
     parts: &[String],
     body: &Value,
@@ -764,10 +587,374 @@ pub async fn write(
     }
     match parts {
         [events, id, agenda] if events == "events" && is_id(id) && agenda == "agenda" => {
-            to_agenda(&config, id, body).await
+            let mut plan = services::to_agenda(config.as_ref(), id, body).await?;
+            numbers(&mut plan);
+            Ok(plan)
         }
         // Everything else only reads.
         _ => Err(refuse(405, "method not allowed")),
+    }
+}
+
+/// The ids of a plan as ChurchTools has them: numbers.
+fn numbers(value: &mut Value) {
+    match value {
+        Value::Array(list) => list.iter_mut().for_each(numbers),
+        Value::Object(map) => {
+            for (key, v) in map.iter_mut() {
+                match v.as_str().and_then(|s| s.parse::<i64>().ok()) {
+                    Some(n) if key == "id" || key == "arrangementId" => *v = json!(n),
+                    _ => numbers(v),
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The module's id: its routes, its settings and a musician's person there.
+pub const ID: &str = "churchtools";
+
+const INFO: Info = Info {
+    id: ID,
+    name: "ChurchTools",
+    can: &[
+        services::EVENTS,
+        services::PEOPLE,
+        services::SONGS,
+        services::FILES,
+        services::AGENDA,
+    ],
+};
+
+pub const KIND: Kind = Kind {
+    id: ID,
+    name: "ChurchTools",
+    fields: &[
+        Field {
+            name: "url",
+            label: "Adresse von ChurchTools",
+            placeholder: "gemeinde.church.tools",
+            secret: false,
+        },
+        Field {
+            name: "token",
+            label: "Login-Token",
+            placeholder: "Login-Token",
+            secret: true,
+        },
+    ],
+    intro: "Mit der Adresse deiner ChurchTools-Instanz und dem Login-Token eines ChurchTools-Benutzers holt die App Termine, wer dabei Dienst hat, und Songs über diesen Server. \
+            Den Token findest du in ChurchTools beim Benutzer unter <b>Berechtigungen → Login-Token</b>. Am besten ein eigener Benutzer, der nur lesen darf, was die Band braucht.",
+    person_hint: "die Nummer aus der Adresse der Person in ChurchTools",
+    person: |text| {
+        text.parse::<u64>()
+            .ok()
+            .filter(|p| *p > 0)
+            .map(|p| json!(p))
+            .ok_or_else(|| "Die Person-ID ist eine Zahl.".into())
+    },
+    connect: |field, runtime| {
+        let mut config = ChurchTools::new(&field("url"), &field("token"))?;
+        let me = runtime.block_on(whoami(&config)).map_err(|no| why(&no))?;
+        config.user = Some(person_name(&me));
+        serde_json::to_value(config).map_err(|e| e.to_string())
+    },
+    load: |saved| {
+        let config: ChurchTools = serde_json::from_value(saved.clone()).ok()?;
+        Some(Arc::new(config))
+    },
+    summary: |saved| {
+        let config: ChurchTools = serde_json::from_value(saved.clone()).ok()?;
+        Some(Summary {
+            masked: config.masked(),
+            address: config.url,
+            account: config.user,
+        })
+    },
+};
+
+/// Why ChurchTools would not say who the token is, for the web UI.
+fn why(no: &Refusal) -> String {
+    match (no.status, no.body["reason"].as_str()) {
+        (_, Some("token")) => "ChurchTools nimmt den Token nicht an.",
+        (_, Some("unreachable")) => "ChurchTools ist unter dieser Adresse nicht erreichbar.",
+        (404, _) => "Unter dieser Adresse antwortet kein ChurchTools.",
+        _ => "ChurchTools hat nicht geantwortet, wie es sollte.",
+    }
+    .to_string()
+}
+
+/// A number or a text of ChurchTools as an id.
+fn id_of(v: &Value) -> Option<String> {
+    v.as_i64()
+        .map(|n| n.to_string())
+        .or_else(|| v.as_str().map(str::to_string))
+}
+
+fn text(v: &Value) -> String {
+    v.as_str().unwrap_or("").trim().to_string()
+}
+
+fn event_of(e: &Value, names: &HashMap<i64, String>) -> Option<Event> {
+    let id = id_of(&e["id"])?;
+    let name = [text(&e["name"]), text(&e["caption"])]
+        .into_iter()
+        .find(|n| !n.is_empty())
+        .unwrap_or_else(|| format!("#{id}"));
+    let duties = e["eventServices"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|s| Duty {
+            service: s["serviceId"]
+                .as_i64()
+                .and_then(|id| names.get(&id).cloned())
+                .unwrap_or_default(),
+            person: id_of(&s["personId"]),
+            member: None,
+            accepted: s["agreed"] == true,
+        })
+        .collect();
+    Some(Event {
+        id,
+        name,
+        start: text(&e["startDate"]),
+        canceled: e["isCanceled"] == true,
+        duties,
+    })
+}
+
+fn song_of(s: &Value) -> Option<Song> {
+    let arrangements = s["arrangements"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|a| {
+            let files = a["files"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|f| {
+                    let url = [text(&f["fileUrl"]), text(&f["url"])]
+                        .into_iter()
+                        .find(|u| !u.is_empty())?;
+                    let name = [text(&f["name"]), text(&f["filename"])]
+                        .into_iter()
+                        .find(|n| !n.is_empty())
+                        .unwrap_or_default();
+                    Some(SongFile { name, url })
+                })
+                .collect();
+            Some(Arrangement {
+                id: id_of(&a["id"])?,
+                name: text(&a["name"]),
+                is_default: a["isDefault"] == true,
+                files,
+            })
+        })
+        .collect();
+    Some(Song {
+        id: id_of(&s["id"])?,
+        title: text(&s["name"]),
+        arrangements,
+    })
+}
+
+/// Whether ChurchTools has another page (`meta.pagination`).
+fn more(answer: &Value, page: u32) -> bool {
+    answer["meta"]["pagination"]["lastPage"]
+        .as_u64()
+        .is_some_and(|last| u64::from(page) < last)
+}
+
+fn number(id: &str) -> Result<&str, Refusal> {
+    Some(id)
+        .filter(|id| is_id(id))
+        .ok_or_else(|| refuse(404, "not found"))
+}
+
+/// `&from=…&limit=…` as ChurchTools takes them.
+fn search(query: &Query) -> String {
+    let mut out = Vec::new();
+    for (name, date) in [("from", &query.from), ("to", &query.to)] {
+        if let Some(d) = date {
+            out.push(format!("{name}={d}"));
+        }
+    }
+    if let Some(page) = query.page {
+        out.push(format!("page={page}"));
+    }
+    if let Some(limit) = query.limit {
+        out.push(format!("limit={}", limit.min(MAX_LIMIT)));
+    }
+    if let Some(text) = &query.text {
+        out.push(format!("name={}", enc(text)));
+    }
+    out.join("&")
+}
+
+impl Service for ChurchTools {
+    fn info(&self) -> Info {
+        INFO
+    }
+
+    fn address(&self) -> String {
+        self.url.clone()
+    }
+
+    fn account(&self) -> services::Reply<'_, String> {
+        Box::pin(async move { Ok(person_name(&whoami(self).await?)) })
+    }
+
+    fn events<'a>(&'a self, query: &'a Query) -> services::Reply<'a, Page<Event>> {
+        Box::pin(async move {
+            let asked = search(query);
+            let amp = if asked.is_empty() { "" } else { "&" };
+            let answer = get_json(
+                self,
+                &format!("/api/events?include=eventServices{amp}{asked}"),
+            )
+            .await?;
+            let raw = answer["data"].as_array().cloned().unwrap_or_default();
+            let names = if raw.is_empty() {
+                HashMap::new()
+            } else {
+                service_names(self).await
+            };
+            Ok(Page {
+                list: raw.iter().filter_map(|e| event_of(e, &names)).collect(),
+                more: more(&answer, query.page.unwrap_or(1)),
+            })
+        })
+    }
+
+    fn event<'a>(&'a self, id: &'a str) -> services::Reply<'a, Event> {
+        Box::pin(async move {
+            let id = number(id)?;
+            let answer = get_json(self, &format!("/api/events/{id}?include=eventServices")).await?;
+            let names = service_names(self).await;
+            event_of(&answer["data"], &names).ok_or_else(|| upstream("failed"))
+        })
+    }
+
+    fn agenda<'a>(&'a self, event: &'a str) -> services::Reply<'a, Option<Agenda>> {
+        Box::pin(async move {
+            let id = number(event)?;
+            let answer = match get_json(self, &format!("/api/events/{id}/agenda")).await {
+                Ok(a) => a,
+                Err(no) if no.status == 404 => return Ok(None),
+                Err(no) => return Err(no),
+            };
+            let data = &answer["data"];
+            if data.is_null() {
+                return Ok(None);
+            }
+            let items = data["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|item| {
+                    let song = &item["song"];
+                    let is_song = item["type"] == "song" && song.is_object();
+                    let title = Some(text(&song["title"]))
+                        .filter(|t| is_song && !t.is_empty())
+                        .unwrap_or_else(|| text(&item["title"]));
+                    Some(AgendaItem {
+                        id: id_of(&item["id"])?,
+                        kind: match item["type"].as_str() {
+                            _ if is_song => "song",
+                            Some("header") => "header",
+                            _ => "text",
+                        },
+                        title,
+                        song_id: is_song.then(|| id_of(&song["songId"])).flatten(),
+                        arrangement_id: is_song.then(|| id_of(&song["arrangementId"])).flatten(),
+                    })
+                })
+                .collect();
+            Ok(Some(Agenda {
+                id: id_of(&data["id"]).unwrap_or_default(),
+                name: text(&data["name"]),
+                locked: data["isLocked"] == true,
+                items,
+            }))
+        })
+    }
+
+    fn songs<'a>(&'a self, query: &'a Query) -> services::Reply<'a, Page<Song>> {
+        Box::pin(async move {
+            let asked = search(query);
+            let path = if asked.is_empty() {
+                "/api/songs".to_string()
+            } else {
+                format!("/api/songs?{asked}")
+            };
+            let answer = get_json(self, &path).await?;
+            Ok(Page {
+                list: answer["data"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(song_of)
+                    .collect(),
+                more: more(&answer, query.page.unwrap_or(1)),
+            })
+        })
+    }
+
+    fn song<'a>(&'a self, id: &'a str) -> services::Reply<'a, Song> {
+        Box::pin(async move {
+            let id = number(id)?;
+            let answer = get_json(self, &format!("/api/songs/{id}")).await?;
+            song_of(&answer["data"]).ok_or_else(|| upstream("failed"))
+        })
+    }
+
+    fn file<'a>(&'a self, url: &'a str, any: bool) -> services::Reply<'a, File> {
+        Box::pin(async move {
+            let url = Some(url.to_string());
+            let answer = if any {
+                file(self, url).await?
+            } else {
+                file_of_arrangement(self, url).await?
+            };
+            match answer {
+                services::Answer::File(file) => Ok(file),
+                services::Answer::Json(_) => Err(upstream("failed")),
+            }
+        })
+    }
+
+    fn add_song<'a>(
+        &'a self,
+        event: &'a str,
+        song: &'a AgendaSong,
+        after: Option<&'a str>,
+    ) -> services::Reply<'a, Option<String>> {
+        Box::pin(async move {
+            let id = number(event)?;
+            let path = match after.filter(|a| is_id(a)) {
+                Some(a) => format!("/api/events/{id}/agenda/items?after_id={a}"),
+                None => format!("/api/events/{id}/agenda/items"),
+            };
+            let arrangement: i64 = song.arrangement.parse().map_err(|_| upstream("failed"))?;
+            let item = json!({
+                "type": "song",
+                "arrangementId": arrangement,
+                "title": song.title,
+            });
+            let made = post_json(self, &path, &item).await?;
+            Ok(id_of(&made["data"]["id"]))
+        })
+    }
+}
+
+impl ChurchTools {
+    /// The module of `service`, when it is this one.
+    pub fn of(service: Option<Arc<dyn Service>>) -> Option<Arc<ChurchTools>> {
+        let service: Arc<dyn Any + Send + Sync> = service?;
+        service.downcast().ok()
     }
 }
 
@@ -814,7 +1001,11 @@ mod tests {
             enc("Herr, ich komme / ä"),
             "Herr%2C%20ich%20komme%20%2F%20%C3%A4"
         );
-        assert!(is_date("2026-12-24") && !is_date("24.12.2026") && !is_date("2026-12-2x"));
+        assert!(
+            services::is_date("2026-12-24")
+                && !services::is_date("24.12.2026")
+                && !services::is_date("2026-12-2x")
+        );
         let given = |pairs: &'static [(&'static str, &'static str)]| {
             move |name: &str| {
                 pairs
@@ -837,46 +1028,5 @@ mod tests {
             paging(&given(&[("page", "0")]), false).unwrap_err().status,
             400
         );
-    }
-
-    #[test]
-    fn agenda_plan() {
-        assert_eq!(
-            title_key("Großer Gott, wir loben Dich!"),
-            "großer gott wir loben dich"
-        );
-        let page = json!([
-            { "id": 7, "name": "Großer Gott wir loben dich", "arrangements": [
-                { "id": 70, "name": "Alt", "isDefault": false },
-                { "id": 71, "name": "Standard", "isDefault": true } ] },
-            { "id": 8, "name": "Anderes", "arrangements": [] },
-        ]);
-        let gott = match_song(&page, "Großer Gott, wir loben Dich");
-        assert_eq!(gott.as_ref().unwrap()["arrangementId"], 71);
-        assert!(match_song(&page, "Großer").is_none());
-        let agenda = json!({ "id": 1, "name": "Gottesdienst", "isLocked": false, "items": [
-            { "id": 10, "type": "header", "title": "Beginn" },
-            { "id": 11, "type": "song", "title": "Da", "song": { "songId": 9 } },
-            { "id": 12, "type": "text", "title": "Predigt" },
-        ] });
-        let da = json!({ "id": 9, "name": "Da", "arrangementId": 90 });
-        let titles: Vec<String> = [
-            "Da",
-            "Großer Gott, wir loben Dich",
-            "Unbekannt",
-            "Großer Gott, wir loben Dich",
-        ]
-        .map(String::from)
-        .to_vec();
-        let plan = plan_agenda(&agenda, &titles, &[Some(da), gott.clone(), None, gott]);
-        let status: Vec<&str> = plan["songs"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|s| s["status"].as_str().unwrap())
-            .collect();
-        assert_eq!(status, ["present", "add", "missing", "present"]);
-        assert_eq!(plan["after"]["id"], 11);
-        assert_eq!(plan["agenda"]["items"], 3);
     }
 }

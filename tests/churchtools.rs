@@ -157,7 +157,10 @@ fn member(id: &str, can: Can, person: Option<u64>) -> Member {
         ai: None,
         arrangements: vec![],
         groups: vec![],
-        churchtools: person,
+        people: person
+            .map(|p| ("churchtools".to_string(), json!(p)))
+            .into_iter()
+            .collect(),
     }
 }
 
@@ -559,5 +562,94 @@ fn a_set_goes_into_an_agenda_after_a_preview() {
 
     // Nothing else is written.
     assert_eq!(post(port, "owner", "/api/churchtools/songs", &set).0, "405");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The same ChurchTools through the neutral routes: the server's own shape.
+#[test]
+fn a_service_answers_in_one_shape() {
+    let dir = std::env::temp_dir().join(format!("cw-services-ct-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let server = Server::start(Options {
+        dir: dir.clone(),
+        token: "owner".into(),
+        members: vec![
+            member("lea", Can::Sets, Some(11)),
+            member("max", Can::Read, Some(12)),
+        ],
+        port: 0,
+        ..Options::default()
+    })
+    .unwrap();
+    let port = server.ready().port;
+
+    // Nothing turned on: no service anywhere.
+    assert_eq!(get(port, "owner", "/api/health").1["services"], json!([]));
+    assert_eq!(
+        get(port, "owner", "/api/services/churchtools/events").0,
+        "503"
+    );
+
+    let ct = fake(churchtools);
+    let config = ChurchTools::new(
+        &format!("http://127.0.0.1:{}/", ct.port),
+        "geheimer-login-token-0815",
+    )
+    .unwrap();
+    assert!(server.hub().set_churchtools(None, Some(config)));
+    let offered = json!([{ "id": "churchtools", "name": "ChurchTools",
+        "can": ["events", "people", "songs", "files", "agenda"] }]);
+    assert_eq!(get(port, "max-token", "/api/health").1["services"], offered);
+    assert_eq!(get(port, "owner", "/api/services").1["services"], offered);
+
+    let at = |path: &str| format!("/api/services/churchtools{path}");
+    let (status, events) = get(port, "lea-token", &at("/events?from=2026-12-01"));
+    assert_eq!(status, "200", "{events}");
+    assert_eq!(
+        events["events"][0],
+        json!({ "id": "1", "name": "Gottesdienst", "start": "2026-12-06T09:30:00Z", "canceled": false,
+            "duties": [
+                { "service": "Schlagzeug", "person": "11", "member": "lea", "accepted": true },
+                { "service": "", "person": "12", "member": "max", "accepted": true },
+            ] })
+    );
+    assert_eq!(events["more"], json!(false));
+    let (_, mine) = get(port, "max-token", &at("/mine"));
+    assert_eq!(mine["events"].as_array().unwrap().len(), 1);
+
+    let (_, one) = get(port, "owner", &at("/events/1"));
+    assert_eq!(
+        one["agenda"]["items"][0],
+        json!({ "id": "41", "kind": "song", "title": "Lord I Need You", "songId": "77", "arrangementId": "3" })
+    );
+    assert_eq!(
+        get(port, "owner", &at("/events/2")).1["agenda"],
+        Value::Null
+    );
+    let (_, songs) = get(port, "owner", &at("/songs?q=Lord%20I"));
+    assert_eq!(songs["songs"][0]["id"], json!("77"));
+    assert_eq!(songs["songs"][0]["title"], json!("Lord I Need You"));
+    assert_eq!(
+        get(port, "owner", &at("/songs/77")).1["song"]["id"],
+        json!("77")
+    );
+    // An id is an id: nothing else reaches the service.
+    let before = ct.seen.lock().unwrap().len();
+    assert_eq!(get(port, "owner", &at("/songs/7a")).0, "404");
+    assert_eq!(ct.seen.lock().unwrap().len(), before);
+
+    let (status, plan) = post(
+        port,
+        "lea-token",
+        &at("/events/1/agenda"),
+        &json!({ "songs": [{ "title": "Way Maker" }], "write": true }),
+    );
+    assert_eq!(status, "200", "{plan}");
+    assert_eq!(plan["songs"][0]["song"]["arrangementId"], json!("81"));
+    assert_eq!(plan["written"], json!(1));
+
+    assert_eq!(get(port, "max-token", &at("/songs")).0, "403");
+    assert_eq!(get(port, "owner", "/api/services/nix/events").0, "503");
+    drop(server);
     let _ = std::fs::remove_dir_all(&dir);
 }
