@@ -43,6 +43,21 @@ pub struct Entry {
     pub assistant: Option<Assistant>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub churchtools: Option<ChurchTools>,
+    /// Selbst angelegt, mit einem Einladungscode (signup.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hosted: Option<Hosted>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Hosted {
+    /// Wen der Betreiber anschreibt.
+    pub email: String,
+    pub created_at: i64,
+    /// Welchen Stand der Bedingungen die Leitung bestätigt hat.
+    pub terms: String,
+    pub quota_mb: u64,
+    #[serde(default)]
+    pub blocked: bool,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -204,6 +219,9 @@ impl Registry {
     }
 
     fn serve(&self, entry: &Entry) -> Result<(), String> {
+        if entry.hosted.as_ref().is_some_and(|h| h.blocked) {
+            return Ok(());
+        }
         self.hub.add(
             &entry.id,
             Library {
@@ -213,6 +231,9 @@ impl Registry {
                 backup_keep: self.backup_keep,
             },
         )?;
+        if let Some(h) = &entry.hosted {
+            self.hub.set_quota(&entry.id, h.quota_mb << 20);
+        }
         self.hub.set_members(Some(&entry.id), entry.members.clone());
         self.hub
             .set_assistant(Some(&entry.id), entry.assistant.clone());
@@ -270,6 +291,7 @@ impl Registry {
             members: Vec::new(),
             assistant: None,
             churchtools: None,
+            hosted: None,
         };
         self.serve(&entry)?;
         list.push(entry.clone());
@@ -285,6 +307,93 @@ impl Registry {
             entry.id
         );
         Ok(entry)
+    }
+
+    /// Eine selbst angelegte Bibliothek. Anders als `create` übernimmt sie nie
+    /// einen Ordner, den es schon gibt: Sonst bekäme ein Fremder mit demselben
+    /// Namen die Songs einer früheren.
+    pub fn create_hosted(
+        &self,
+        name: &str,
+        email: &str,
+        quota_mb: u64,
+        now: i64,
+    ) -> Result<Entry, String> {
+        let name = clean_name(name).ok_or("Ohne Namen geht es nicht.")?;
+        let mut list = self.lock();
+        let stem = match slug(&name) {
+            s if s.is_empty() => "bibliothek".to_string(),
+            s => s,
+        };
+        let mut id = stem.clone();
+        let mut n = 2;
+        while list.iter().any(|e| e.id == id)
+            || self.share.join(format!("{}-{id}", self.base)).exists()
+        {
+            let suffix = format!("-{n}");
+            id = format!("{}{suffix}", &stem[..stem.len().min(32 - suffix.len())]);
+            n += 1;
+        }
+        let entry = Entry {
+            folder: format!("{}-{id}", self.base),
+            id,
+            name,
+            token: new_token()?,
+            members: Vec::new(),
+            assistant: None,
+            churchtools: None,
+            hosted: Some(Hosted {
+                email: email.to_string(),
+                created_at: now,
+                terms: chordwright_server::TERMS_VERSION.to_string(),
+                quota_mb,
+                blocked: false,
+            }),
+        };
+        self.serve(&entry)?;
+        list.push(entry.clone());
+        if let Err(e) = self.save(&list) {
+            list.pop();
+            self.hub.remove(&entry.id);
+            return Err(e);
+        }
+        chordwright_server::say!(
+            "Bibliothek „{}“ selbst angelegt unter /i/{}",
+            entry.name,
+            entry.id
+        );
+        Ok(entry)
+    }
+
+    /// Sperren (nicht mehr erreichbar) oder wieder freigeben.
+    pub fn set_blocked(&self, id: &str, blocked: bool) -> Result<(), String> {
+        let mut list = self.lock();
+        let at = list
+            .iter()
+            .position(|e| e.id == id)
+            .ok_or("Diese Bibliothek gibt es nicht.")?;
+        let old = list[at].clone();
+        let hosted = list[at]
+            .hosted
+            .as_mut()
+            .ok_or("Sperren geht nur bei selbst angelegten Bibliotheken.")?;
+        hosted.blocked = blocked;
+        if let Err(e) = self.save(&list) {
+            list[at] = old;
+            return Err(e);
+        }
+        self.hub.remove(id);
+        self.serve(&list[at])
+    }
+
+    /// Löscht eine selbst angelegte Bibliothek samt ihrem Ordner.
+    pub fn delete_hosted(&self, id: &str) -> Result<(), String> {
+        if !self.list().iter().any(|e| e.id == id && e.hosted.is_some()) {
+            return Err("Löschen geht nur bei selbst angelegten Bibliotheken.".into());
+        }
+        let entry = self.remove(id)?;
+        std::fs::remove_dir_all(self.dir_of(&entry))
+            .map_err(|e| format!("{}: {e}", self.dir_of(&entry).display()))
     }
 
     pub fn rename(&self, id: &str, name: &str) -> Result<(), String> {
@@ -356,7 +465,19 @@ impl Registry {
         let name = clean_name(name).ok_or("Ohne Namen geht es nicht.")?;
         let token = new_token()?;
         let roles = clean_roles(roles);
+        // Die Leitung zählt als erster der fünf.
+        let max = self
+            .list()
+            .iter()
+            .any(|e| e.id == lib && e.hosted.is_some())
+            .then_some(chordwright_server::MAX_ACCOUNTS - 1);
         self.change_members(lib, |members| {
+            if max.is_some_and(|max| members.len() >= max) {
+                return Err(format!(
+                    "Diese Bibliothek hat höchstens {} Zugänge, die Leitung mitgezählt.",
+                    chordwright_server::MAX_ACCOUNTS
+                ));
+            }
             let stem = match slug(&name) {
                 s if s.is_empty() => "musiker".to_string(),
                 s => s,
@@ -711,7 +832,7 @@ fn now() -> i64 {
 /// Dinge wie die Web-UI, als Schnittstelle.
 impl chordwright_server::Directory for Registry {
     fn libraries(&self) -> Vec<serde_json::Value> {
-        let line = |id: &str, name: &str, members: usize| {
+        let line = |id: &str, name: &str, members: usize, hosted: Option<&Hosted>| {
             let stats = self.hub.stats(if id.is_empty() { None } else { Some(id) });
             serde_json::json!({
                 "id": id,
@@ -720,11 +841,14 @@ impl chordwright_server::Directory for Registry {
                 "sets": stats.as_ref().map(|s| s.sets),
                 "devices": stats.as_ref().map(|s| s.devices),
                 "members": members,
+                "hosted": hosted.map(|h| serde_json::json!({
+                    "email": h.email, "createdAt": h.created_at, "blocked": h.blocked,
+                })),
             })
         };
-        let mut out = vec![line("", "Hauptbibliothek", self.members("").len())];
+        let mut out = vec![line("", "Hauptbibliothek", self.members("").len(), None)];
         for e in self.list() {
-            out.push(line(&e.id, &e.name, e.members.len()));
+            out.push(line(&e.id, &e.name, e.members.len(), e.hosted.as_ref()));
         }
         out
     }
@@ -732,6 +856,32 @@ impl chordwright_server::Directory for Registry {
     fn create_library(&self, name: &str) -> Result<serde_json::Value, String> {
         let e = self.create(name)?;
         Ok(serde_json::json!({ "id": e.id, "name": e.name }))
+    }
+
+    fn hosted_count(&self) -> usize {
+        self.list().iter().filter(|e| e.hosted.is_some()).count()
+    }
+
+    fn is_hosted(&self, id: &str) -> bool {
+        self.list().iter().any(|e| e.id == id && e.hosted.is_some())
+    }
+
+    fn create_hosted(
+        &self,
+        name: &str,
+        email: &str,
+        quota_mb: u64,
+    ) -> Result<serde_json::Value, String> {
+        let e = Registry::create_hosted(self, name, email, quota_mb, now())?;
+        Ok(serde_json::json!({ "id": e.id, "name": e.name, "token": e.token }))
+    }
+
+    fn set_blocked(&self, id: &str, blocked: bool) -> Result<(), String> {
+        Registry::set_blocked(self, id, blocked)
+    }
+
+    fn delete_hosted(&self, id: &str) -> Result<(), String> {
+        Registry::delete_hosted(self, id)
     }
 
     fn rename_library(&self, id: &str, name: &str) -> Result<(), String> {
@@ -799,6 +949,40 @@ impl chordwright_server::Directory for Registry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hosted_library_is_small_new_and_can_be_taken_away() {
+        use chordwright_server::{Options, Server};
+        let root = std::env::temp_dir().join(format!("cw-registry-hosted-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (data, share) = (root.join("data"), root.join("share"));
+        std::fs::create_dir_all(&data).unwrap();
+        // The folder of a library removed earlier: nobody gets it by its name.
+        std::fs::create_dir_all(share.join("chordwright-chor")).unwrap();
+        let server = Server::start(Options {
+            dir: share.join("chordwright"),
+            token: "owner".into(),
+            port: 0,
+            ..Options::default()
+        })
+        .unwrap();
+        let registry = Registry::open(&data, &share, "chordwright", 0.0, 3, server.hub());
+        let lib = registry.create_hosted("Chor", "a@b.de", 10, 0).unwrap();
+        assert_eq!(lib.id, "chor-2");
+        let add = |n: &str| registry.add_member(&lib.id, n, &[], Can::Read, true, 0, 0);
+        for n in ["a", "b", "c", "d"] {
+            add(n).unwrap();
+        }
+        assert!(add("e").is_err(), "the leader is the fifth");
+        registry.set_blocked(&lib.id, true).unwrap();
+        assert!(!server.hub().ids().contains(&lib.id));
+        registry.set_blocked(&lib.id, false).unwrap();
+        assert!(server.hub().ids().contains(&lib.id));
+        let dir = registry.dir_of(&lib);
+        registry.delete_hosted(&lib.id).unwrap();
+        assert!(!dir.exists() && registry.list().is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn slugs() {

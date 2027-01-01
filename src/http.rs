@@ -165,6 +165,10 @@ pub struct Shared {
     pub join: crate::join::Join,
     /// Impressum und Datenschutz des Betreibers (legal.rs).
     pub legal: crate::legal::Legal,
+    /// Bibliotheken selbst anlegen (signup.rs); nur in der Hauptbibliothek.
+    pub signup: crate::signup::Signup,
+    /// So viel darf der Ordner fassen, in Bytes; 0: ohne Grenze.
+    pub quota: std::sync::atomic::AtomicU64,
     pub root: PathBuf,
     pub token: String,
     pub backup_every: f64,
@@ -446,6 +450,44 @@ pub async fn handle(s: Arc<Shared>, req: Request<Incoming>) -> Result<Response<B
     Ok(res)
 }
 
+/// Eine selbst angelegte Bibliothek hat eine Grenze: Was sie darüber brächte,
+/// wird nicht angenommen. Die Verwaltung (aufräumen) geht immer, nur neue
+/// Sicherungen nicht: Sie liegen im Ordner und werden von Hand nie ausgedünnt.
+fn over_quota(
+    s: &Shared,
+    part: Option<&str>,
+    area: Option<&str>,
+    method: &Method,
+    headers: &hyper::HeaderMap,
+) -> Option<Response<Body>> {
+    let quota = s.quota.load(Ordering::Relaxed);
+    let tidying = part == Some("admin") && area != Some("backups");
+    if quota == 0 || tidying || (method != Method::PUT && method != Method::POST) {
+        return None;
+    }
+    let length = header(headers, "content-length").and_then(|n| n.parse::<u64>().ok());
+    // Ohne Längenangabe ließe sich eine große Aufnahme nicht vorher prüfen.
+    if length.is_none() && part == Some("audio") {
+        return Some(error(411, "length required"));
+    }
+    (disk_use(&s.root).saturating_add(length.unwrap_or(0)) > quota)
+        .then(|| error(507, "library is full"))
+}
+
+fn disk_use(dir: &std::path::Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|e| match e.file_type() {
+            Ok(t) if t.is_dir() => disk_use(&e.path()),
+            Ok(t) if t.is_file() => e.metadata().map_or(0, |m| m.len()),
+            _ => 0,
+        })
+        .sum()
+}
+
 /// What a request to `/api/<part>` is for, in the usage figures.
 fn kind_of(part: Option<&str>, method: &Method) -> &'static str {
     match part {
@@ -533,6 +575,27 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
             crate::legal::terms(&d, &base)
         } else {
             crate::legal::imprint(&d, &base)
+        };
+        return Response::builder()
+            .status(200)
+            .header("content-type", "text/html; charset=utf-8")
+            .header("cache-control", "no-store")
+            .header("x-frame-options", "DENY")
+            .header("referrer-policy", "no-referrer")
+            .header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'")
+            .body(Full::new(Bytes::from(html)).boxed())
+            .expect("valid response");
+    }
+    if !s.stage_only
+        && s.id.is_none()
+        && (method == Method::GET || method == Method::HEAD)
+        && (path == "/signup" || path == "/bibliothek-bedingungen")
+    {
+        let d = s.legal.get();
+        let html = if path == "/signup" {
+            crate::legal::signup_page(&d)
+        } else {
+            crate::legal::hosting_terms(&d, s.signup.quota_mb())
         };
         return Response::builder()
             .status(200)
@@ -657,6 +720,10 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
     if part(1) == Some("join") && !s.stage_only {
         return crate::manage::join(&s, req, &parts[2..], &query).await;
     }
+    // Wer mit einem Einladungscode eine Bibliothek anlegt, hat noch keinen Token.
+    if part(1) == Some("signup") && parts.len() == 2 && !s.stage_only {
+        return crate::manage::signup(&s, req).await;
+    }
     let access = match s.access(&given) {
         Ok(Some(who)) => who,
         denied => {
@@ -692,6 +759,10 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
     let read_only = || error(403, "read only");
     if s.stage_only && !matches!(part(1), Some("events" | "time" | "stage")) {
         return error(404, "stage only");
+    }
+
+    if let Some(full) = over_quota(&s, part(1), part(2), &method, req.headers()) {
+        return full;
     }
 
     match part(1) {
@@ -813,7 +884,7 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
         Some("admin")
             if matches!(
                 part(2),
-                Some("members" | "join" | "libraries" | "qr" | "legal")
+                Some("members" | "join" | "libraries" | "qr" | "legal" | "signup" | "account")
             ) =>
         {
             if access != Access::Owner || s.token.is_empty() || given != s.token {
@@ -869,6 +940,9 @@ async fn route(s: Arc<Shared>, req: Request<Incoming>, seen: &mut Seen) -> Respo
                         .as_deref()
                         .and_then(|id| crate::directory::directory()?.library_name(id)));
                     st["directory"] = json!(crate::directory::directory().is_some());
+                    st["hosted"] = json!(s.id.as_deref().is_some_and(|id| {
+                        crate::directory::directory().is_some_and(|d| d.is_hosted(id))
+                    }));
                     send(200, st)
                 }
                 Some("update") => send(200, crate::admin::update_with_job().await),

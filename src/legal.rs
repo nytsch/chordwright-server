@@ -93,6 +93,10 @@ impl Legal {
             return Err("email looks wrong".into());
         }
         let text = pretty(&json!(d));
+        // Eine frische Bibliothek hat den Ordner noch nicht.
+        if let Some(dir) = self.file.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
         write_atomic(&self.file, text.as_bytes()).map_err(|e| e.to_string())?;
         *self.data.lock().unwrap_or_else(|e| e.into_inner()) = d.clone();
         Ok(d)
@@ -234,6 +238,50 @@ pub fn terms(d: &Data, base: &str) -> String {
     b.push_str("<h2>Leitung</h2><p>Die Leitung kann Inhalte entfernen und Zugänge sperren, wenn sich jemand nicht daran hält.</p>");
     b.push_str("<p class=\"mute\">Diese Hinweise sind keine Rechtsberatung.</p>");
     page("Nutzungshinweise", base, b)
+}
+
+/// Was gilt, wenn jemand auf diesem Server selbst eine Bibliothek anlegt
+/// (signup.rs): Auftragsverarbeitung und Regeln gegen Missbrauch. Ein Entwurf,
+/// rechtlich nicht geprüft.
+pub fn hosting_terms(d: &Data, quota_mb: u64) -> String {
+    if d.name.is_empty() {
+        return page("Bedingungen für eigene Bibliotheken", "", missing());
+    }
+    let mail = esc(&d.email);
+    let mut b = format!(
+        "<p class=\"mute\">Stand {v}</p><h2>1. Wer den Server betreibt</h2><p><b>{n}</b><br>{a}<br>E-Mail: <a href=\"mailto:{mail}\">{mail}</a></p>",
+        v = crate::signup::TERMS_VERSION,
+        n = esc(&d.name),
+        a = lines(&d.address),
+    );
+    b.push_str(&format!("<h2>2. Was du bekommst</h2><p>Eine eigene Bibliothek für bis zu {m} Zugänge (du und {o} weitere) mit höchstens {quota_mb} MB Speicher. Es gibt keinen Anspruch auf Verfügbarkeit oder Fortbestand. Sichere deine Daten selbst, die App und die Verwaltung können das.</p>", m = crate::signup::MAX_ACCOUNTS, o = crate::signup::MAX_ACCOUNTS - 1));
+    b.push_str("<h2>3. Datenschutz und Auftragsverarbeitung (Art. 28 DSGVO)</h2><p>Für die Daten deiner Gruppe bist du verantwortlich; der Betreiber verarbeitet sie nur in deinem Auftrag, um die Bibliothek bereitzustellen. Gespeichert werden Songs, Sets, Termine, Antworten, Nachrichten und Aufnahmen, die ihr ablegt, Name, Instrumente und Rechte jedes Zugangs, Nutzungszahlen der letzten 31 Tage und abgewiesene Anfragen mit IP-Adresse. Von dir selbst: deine E-Mail-Adresse, der Zeitpunkt und der Stand dieser Bedingungen, die du bestätigt hast.</p>");
+    b.push_str("<ul><li>Der Betreiber nutzt die Daten nicht für eigene Zwecke, gibt sie nicht weiter und sieht Inhalte nur an, wenn das für den Betrieb oder zum Prüfen einer Meldung nötig ist.</li><li>Die Verbindung ist verschlüsselt, jeder Zugang einzeln widerrufbar.</li><li>Du unterrichtest deine Musiker (Seite „Datenschutz“ deiner Bibliothek) und holst, wo nötig, ihre Einwilligung ein. Bei Kindern braucht es die der Eltern.</li><li>Datenpannen, die deine Bibliothek betreffen, meldet dir der Betreiber unverzüglich; bei Auskunft und Löschung hilft er.</li><li>Du kannst deine Bibliothek jederzeit selbst löschen; dann werden ihre Daten vom Server entfernt.</li></ul>");
+    if !d.hoster.is_empty() {
+        b.push_str(&format!(
+            "<p>Unterauftragsverarbeiter: {}.</p>",
+            esc(&d.hoster)
+        ));
+    }
+    b.push_str("<h2>4. Was nicht erlaubt ist</h2><ul><li>Inhalte ohne Rechte oder Lizenz (Liedtexte, Noten, Aufnahmen), rechtswidrige oder verletzende Inhalte.</li><li>Die Bibliothek als Dateiablage für anderes, die Weitergabe von Zugängen außerhalb der Gruppe, automatisierte Massenzugriffe und Versuche, Grenzen zu umgehen.</li></ul>");
+    b.push_str(&format!("<h2>5. Meldungen, Sperren, Löschen</h2><p>Verstöße und Rechtsverletzungen meldest du an <a href=\"mailto:{mail}\">{mail}</a>. Der Betreiber prüft Meldungen und kann Inhalte entfernen oder eine Bibliothek sperren; bei groben oder wiederholten Verstößen löscht er sie. Soweit möglich sagt er dir vorher oder gleich danach Bescheid. Wird der Dienst eingestellt, erfährst du es mit angemessener Frist, damit du deine Daten holen kannst.</p>"));
+    b.push_str("<p class=\"mute\">Entwurf, keine Rechtsberatung.</p>");
+    page("Bedingungen für eigene Bibliotheken", "", b)
+}
+
+/// Wohin ein Einladungslink im Browser führt; der Code steht hinter dem `#`
+/// und erreicht den Server nicht.
+pub fn signup_page(d: &Data) -> String {
+    let who = if d.name.is_empty() {
+        "Der Betreiber".to_string()
+    } else {
+        esc(&d.name)
+    };
+    page(
+        "Einladung zu einer eigenen Bibliothek",
+        "",
+        format!("<p>{who} lädt dich ein, eine eigene Chordwright-Bibliothek anzulegen.</p><ol><li>Kopiere den ganzen Link aus der Adresszeile.</li><li>Öffne Chordwright und geh in der Einrichtung oder unter Einstellungen → Datenquelle auf „Eigene Bandbibliothek anlegen“.</li><li>Füg den Link dort ein.</li></ol><p>Vorher lesen: <a href=\"/bibliothek-bedingungen\">Bedingungen für eigene Bibliotheken</a>.</p>"),
+    )
 }
 
 /// Das, was unter jeder Seite des Servers verlinkt wird.

@@ -43,6 +43,7 @@ use serde_json::{json, Value};
 use crate::directory::directory;
 use crate::http::{error, send, Body, Shared};
 use crate::join::{clean_roles, Polled, Status, Submitted};
+use crate::signup::Refused;
 use crate::{Can, Member};
 
 pub const JOIN_PAGE: &str = include_str!("join.html");
@@ -147,6 +148,11 @@ pub async fn admin(s: &Arc<Shared>, req: Request<Incoming>, rest: &[String]) -> 
     let Some(dir) = directory() else {
         return error(404, "not available here");
     };
+    match rest.first().map(String::as_str) {
+        Some("signup") => return signup_admin(s, req, rest).await,
+        Some("account") if rest.len() == 1 => return account(s, req).await,
+        _ => {}
+    }
     match (rest.first().map(String::as_str), rest.len()) {
         (Some("members"), 1) if method == Method::GET => {
             let list: Vec<Value> = s.members().iter().map(shown).collect();
@@ -307,10 +313,33 @@ async fn libraries(s: &Arc<Shared>, req: Request<Incoming>, rest: &[String]) -> 
                 Err(e) => error(400, &e),
             }
         }
-        (2, _) if method == Method::DELETE => match dir.remove_library(&rest[1]) {
-            Ok(()) => no_content(),
-            Err(e) => error(404, &e),
-        },
+        // Eine selbst angelegte gehört ihrer Leitung: Der Betreiber sperrt oder
+        // löscht sie, ihren Token bekommt er hier nicht.
+        (3, Some("token" | "access" | "rename")) if dir.is_hosted(&rest[1]) => {
+            error(400, "Das ist eine selbst angelegte Bibliothek.")
+        }
+        (2, _) if method == Method::DELETE => {
+            let done = if dir.is_hosted(&rest[1]) {
+                dir.delete_hosted(&rest[1])
+            } else {
+                dir.remove_library(&rest[1])
+            };
+            match done {
+                Ok(()) => no_content(),
+                Err(e) => error(404, &e),
+            }
+        }
+        (3, Some("block")) if method == Method::POST => {
+            let body = match json_body(req).await {
+                Ok(b) => b,
+                Err(no) => return no,
+            };
+            let blocked = body.get("blocked") != Some(&Value::Bool(false));
+            match dir.set_blocked(&rest[1], blocked) {
+                Ok(()) => no_content(),
+                Err(e) => error(400, &e),
+            }
+        }
         (3, Some("rename")) if method == Method::POST => {
             let body = match json_body(req).await {
                 Ok(b) => b,
@@ -334,6 +363,136 @@ async fn libraries(s: &Arc<Shared>, req: Request<Incoming>, rest: &[String]) -> 
             }
         }
         _ => error(404, "unknown admin call"),
+    }
+}
+
+/// `/api/admin/signup…`: Einstellungen und Einladungscodes, nur für den
+/// Besitzer des Servers.
+async fn signup_admin(s: &Arc<Shared>, req: Request<Incoming>, rest: &[String]) -> Response<Body> {
+    if s.id.is_some() {
+        return error(403, "owner of the server only");
+    }
+    let method = req.method().clone();
+    match (rest.len(), rest.get(1).map(String::as_str)) {
+        (1, _) if method == Method::GET => {
+            let mut view = s.signup.view();
+            view["legalFilled"] = json!(s.legal.is_filled());
+            send(200, view)
+        }
+        (1, _) if method == Method::POST => {
+            let body = match json_body(req).await {
+                Ok(b) => b,
+                Err(no) => return no,
+            };
+            if body.get("enabled") == Some(&Value::Bool(true)) && !s.legal.is_filled() {
+                return error(409, "Trag zuerst Impressum und Datenschutz ein.");
+            }
+            match s.signup.set(&body) {
+                Ok(()) => send(200, s.signup.view()),
+                Err(e) => error(500, &e),
+            }
+        }
+        (2, Some("codes")) if method == Method::POST => match s.signup.new_code() {
+            Ok(code) => send(201, json!({ "code": code })),
+            Err(e) => error(500, &e),
+        },
+        (3, Some("codes")) if method == Method::DELETE => match s.signup.remove_code(&rest[2]) {
+            Ok(true) => no_content(),
+            Ok(false) => error(404, "no such code"),
+            Err(e) => error(500, &e),
+        },
+        _ => error(404, "unknown admin call"),
+    }
+}
+
+/// `DELETE /api/admin/account ← { confirm: <Name> }`: Die Leitung löscht ihre
+/// selbst angelegte Bibliothek samt allem, was darin liegt.
+async fn account(s: &Arc<Shared>, req: Request<Incoming>) -> Response<Body> {
+    let Some(dir) = directory() else {
+        return error(404, "not available here");
+    };
+    let Some(id) = s.id.clone().filter(|id| dir.is_hosted(id)) else {
+        return error(403, "only a library you made yourself");
+    };
+    if req.method() != Method::DELETE {
+        return error(405, "method not allowed");
+    }
+    let body = match json_body(req).await {
+        Ok(b) => b,
+        Err(no) => return no,
+    };
+    if dir.library_name(&id).as_deref() != Some(text(&body, "confirm")) {
+        return error(400, "Der Name stimmt nicht.");
+    }
+    match dir.delete_hosted(&id) {
+        Ok(()) => no_content(),
+        Err(e) => error(500, &e),
+    }
+}
+
+/// `/api/signup`: ohne Anmeldung, aber nur mit einem Einladungscode.
+///
+/// ```text
+///   GET  /api/signup → { enabled, operator, maxAccounts, quotaMb, terms }
+///   POST /api/signup ← { code, library, email, consent: true, terms }
+///                    → 201 { id, name, token } | 400 | 403 | 404 | 409 | 429
+/// ```
+pub async fn signup(s: &Arc<Shared>, req: Request<Incoming>) -> Response<Body> {
+    let Some(dir) = directory().filter(|_| s.id.is_none()) else {
+        return error(404, "signup is off");
+    };
+    let open = s.signup.enabled() && s.legal.is_filled();
+    match *req.method() {
+        Method::GET => send(
+            200,
+            json!({ "enabled": open, "operator": s.legal.get().name,
+                    "maxAccounts": crate::signup::MAX_ACCOUNTS,
+                    "quotaMb": s.signup.quota_mb(),
+                    "terms": crate::signup::TERMS_VERSION }),
+        ),
+        Method::POST => {
+            let body = match json_body(req).await {
+                Ok(b) => b,
+                Err(no) => return no,
+            };
+            if !open {
+                return error(404, "signup is off");
+            }
+            if body.get("consent") != Some(&Value::Bool(true))
+                || text(&body, "terms") != crate::signup::TERMS_VERSION
+            {
+                return error(400, "consent is missing");
+            }
+            let email = text(&body, "email").trim();
+            let valid = email.len() <= 200
+                && !email.chars().any(|c| c.is_whitespace() || c.is_control())
+                && email
+                    .split_once('@')
+                    .is_some_and(|(a, b)| !a.is_empty() && b.contains('.'));
+            if !valid {
+                return error(400, "email looks wrong");
+            }
+            let name = text(&body, "library");
+            let quota = s.signup.quota_mb();
+            let made = s
+                .signup
+                .redeem(text(&body, "code"), dir.hosted_count(), || {
+                    let v = dir.create_hosted(name, email, quota)?;
+                    Ok((v["id"].as_str().unwrap_or("").to_string(), v))
+                });
+            match made {
+                Ok(v) => send(201, v),
+                Err(Refused::Off) => error(404, "signup is off"),
+                Err(Refused::Full) => error(409, "no more libraries"),
+                Err(Refused::Wrong) => error(403, "wrong code"),
+                Err(Refused::Locked(wait)) => send(
+                    429,
+                    json!({ "error": "too many tries", "retryAfter": wait.as_secs() + 1 }),
+                ),
+                Err(Refused::Bad(why)) => error(400, &why),
+            }
+        }
+        _ => error(405, "method not allowed"),
     }
 }
 

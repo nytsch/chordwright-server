@@ -400,6 +400,45 @@ function band() {
   return out;
 }
 
+let freshCode = null;
+function signupCard() {
+  const s = data.signup;
+  if (!s) return [];
+  const toggle = button(s.enabled ? "Ausschalten" : "Einschalten", null, s.enabled ? "quiet" : "primary");
+  toggle.onclick = () => act(toggle, () => mk("signup", { enabled: !s.enabled }));
+  const max = el("input", { type: "number", min: 0, max: 1000, value: s.maxLibraries, style: "width:6em" });
+  const quota = el("input", { type: "number", min: 10, max: 100000, value: s.quotaMb, style: "width:7em" });
+  const save = button("Grenzen speichern", null, "quiet");
+  save.onclick = () => act(save, () => mk("signup", { maxLibraries: Number(max.value), quotaMb: Number(quota.value) }));
+  const make = button("Einladung erzeugen", null, "primary");
+  make.onclick = () => act(make, async () => { freshCode = (await mk("signup/codes", {})).code; });
+  const parts = [
+    el("p", { textContent: `Wer eine Einladung von dir hat, legt sich in Chordwright selbst eine Bibliothek für bis zu ${s.maxAccounts} Zugänge an. Jede Einladung gilt einmal und 14 Tage.` }),
+    el("div", { class: "row", style: "align-items:center;flex-wrap:wrap" }, toggle, el("small", { textContent: s.enabled ? "Ist eingeschaltet." : s.legalFilled ? "Ist ausgeschaltet." : "Trag zuerst unter Übersicht Impressum und Datenschutz ein." })),
+    el("div", { class: "row", style: "align-items:center;flex-wrap:wrap" }, el("label", {}, "Höchstens Bibliotheken ", max), el("label", {}, "MB je Bibliothek ", quota), save),
+    el("div", { class: "row" }, make)];
+  if (freshCode) parts.push(linkBlock(`${location.origin}/signup#code=${freshCode}`, button("Schließen", () => { freshCode = null; render(); })),
+    el("small", { textContent: "Der Link wird nur jetzt angezeigt. Gib ihn genau einer Person." }));
+  for (const c of s.codes.filter((c) => c.open)) {
+    const no = button("Zurückziehen", null, "quiet danger");
+    no.onclick = () => act(no, () => api("admin/signup/codes/" + enc(c.id), "DELETE"));
+    parts.push(el("div", { class: "bk" }, el("div", { class: "what" }, el("b", { textContent: "Offene Einladung" }),
+      el("small", { textContent: "bis " + new Date(c.expiresAt).toLocaleDateString("de-DE") })), no));
+  }
+  return [card("Selbst anlegen", ...parts)];
+}
+
+// Die Leitung einer selbst angelegten Bibliothek kann sie samt Daten löschen.
+function deleteOwnCard() {
+  if (!data.st.hosted) return [];
+  const gone = button("Bibliothek löschen", null, "quiet danger");
+  gone.onclick = () => {
+    const said = prompt(`Alles wird unwiderruflich vom Server gelöscht. Zum Bestätigen den Namen eingeben: ${data.st.libraryName}`);
+    if (said !== null) act(gone, () => api("admin/account", "DELETE", { confirm: said }));
+  };
+  return [card("Bibliothek löschen", el("p", { textContent: "Songs, Sets, Zugänge, Aufnahmen und Sicherungen werden entfernt. Hol dir vorher eine Sicherung." }), gone)];
+}
+
 function libraries() {
   const create = el("input", { type: "text", placeholder: "Name der Bibliothek, zum Beispiel „Gemeinde Nord“", maxLength: 60 });
   const make = button("Bibliothek anlegen", null, "primary");
@@ -409,8 +448,16 @@ function libraries() {
   });
   const rows = data.libs.libraries.map((l) => {
     const stats = [l.songs != null ? `${l.songs} Lieder` : "", l.sets != null ? `${l.sets} Sets` : "", `${l.members} Zugänge`].filter(Boolean).join(" · ");
-    const parts = [el("div", { class: "what" }, el("b", { textContent: l.name }), el("small", { textContent: stats }))];
-    if (l.id) {
+    const h = l.hosted;
+    const about = h ? `${stats} · selbst angelegt von ${h.email}${h.blocked ? " · gesperrt" : ""}` : stats;
+    const parts = [el("div", { class: "what" }, el("b", { textContent: l.name }), el("small", { textContent: about }))];
+    if (h) {
+      const block = button(h.blocked ? "Entsperren" : "Sperren", null, "quiet");
+      block.onclick = () => act(block, () => mk("libraries/" + enc(l.id) + "/block", { blocked: !h.blocked }));
+      const wipe = button("Löschen", null, "quiet danger");
+      wipe.onclick = () => confirm(`„${l.name}“ samt allen Daten unwiderruflich löschen?`) && act(wipe, () => api("admin/libraries/" + enc(l.id), "DELETE"));
+      parts.push(block, wipe);
+    } else if (l.id) {
       const access = button("Zugang", async () => {
         try { openAccess = { id: l.id, name: l.name, token: (await api("admin/libraries/" + enc(l.id) + "/access")).token }; render(); } catch (e) { alert(e.message); }
       });
@@ -437,7 +484,7 @@ function libraries() {
       linkBlock(adminLink, button("Schließen", () => { openAccess = null; render(); })),
       el("small", { textContent: "Der Token steht nach dem # und geht nie an den Server. Ändern kannst du ihn mit „Neuer Token“." })));
   }
-  out.push(card(`Bibliotheken · ${rows.length}`, ...rows));
+  out.push(card(`Bibliotheken · ${rows.length}`, ...rows), ...signupCard());
   out.push(card("Neue Bibliothek", create, el("div", { class: "row" }, make),
     el("small", { textContent: "Jede Bibliothek hat eigene Songs, einen eigenen Token, eigene Sicherungen und eine eigene Band. Wer sie verwaltet, sieht nur sie." })));
   return out;
@@ -640,7 +687,7 @@ function render() {
     return b;
   }));
   const view = { uebersicht: overview, bibliotheken: libraries, band, lieder: songs, postfach: inbox, ki: aiPage, sicherungen: () => [backupsCard(data.bk, data.st.library)], audio: () => [audioCard(data.au)], system }[at];
-  $("body").replaceChildren(...view());
+  $("body").replaceChildren(...view(), ...(at === "uebersicht" ? deleteOwnCard() : []));
 }
 addEventListener("hashchange", () => { render(); window.scrollTo(0, 0); });
 
@@ -650,14 +697,15 @@ async function load() {
     const st = await call("status");
     const server = st.scope === "server";
     const dir = st.directory;
-    const [up, bk, log, ch, roster, pr, members, join, libs, au, legal, fb, ai] = await Promise.all([
+    const [up, bk, log, ch, roster, pr, members, join, libs, au, legal, fb, ai, signup] = await Promise.all([
       server ? call("update") : { newer: false, current: st.version, job: {} },
       call("backups"), server ? call("log") : { lines: [] }, call("changes"), api("band"), api("proposals"),
       dir ? call("members") : null, dir ? call("join") : null, dir && server ? call("libraries") : null, call("audio"), call("legal"),
       st.feedback ? call("feedback").catch((e) => ({ error: e.message })) : null,
-      st.ai ? call("ai").catch((e) => ({ error: e.message })) : null]);
+      st.ai ? call("ai").catch((e) => ({ error: e.message })) : null,
+      dir && server ? call("signup") : null]);
     const scroll = window.scrollY;
-    data = { st, up, bk, log, ch, roster, proposals: pr.proposals, members, join, libs, au, legal, fb, ai };
+    data = { st, up, bk, log, ch, roster, proposals: pr.proposals, members, join, libs, au, legal, fb, ai, signup };
     const job = up.job || {};
     waiting = !!(job.pending || (job.last && job.last.state === "running"));
     $("login").hidden = true; $("app").hidden = false;
